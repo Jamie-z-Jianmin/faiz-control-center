@@ -1961,6 +1961,11 @@ esac
                 p = fake_bin / cmd_name
                 p.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
                 p.chmod(0o755)
+            # Shadow any host Python 3.12+ (e.g. /usr/bin/python3 on Ubuntu 24.04) so uv fallback is exercised
+            for py_name in ("python3.13", "python3.12", "python3"):
+                p = fake_bin / py_name
+                p.write_text("#!/usr/bin/env bash\nexit 1\n", encoding="utf-8")
+                p.chmod(0o755)
             env = {
                 "PATH": f"{fake_bin}:/bin:/usr/bin",
                 "HOME": tmp,
