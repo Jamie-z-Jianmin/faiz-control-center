@@ -13,6 +13,7 @@ import time
 from typing import Any, Callable, Optional
 
 from .models import (
+    ChannelBurnSummary,
     ColabGcpSnapshot,
     GceInstanceInfo,
     MailboxItem,
@@ -73,13 +74,32 @@ def read_backoff_remaining(backoff_path: Optional[Path] = None) -> int:
 
 
 def compute_quota_gate(quota: QuotaSnapshot) -> str:
-    """Compute advisory quota gate signal: GREEN or WARN_PRO."""
+    """Compute advisory subscription quota gate signal: GREEN or WARN_SUB."""
     for bucket in quota.buckets:
         name = bucket.group_name.upper()
         if "GEMINI MODELS" in name:
             for pct in (bucket.five_hour_pct, bucket.weekly_pct):
                 if pct is not None and pct < 20.0:
-                    return "WARN_PRO"
+                    return "WARN_SUB"
+    return "GREEN"
+
+
+def compute_gcp_gate(
+    quota: QuotaSnapshot,
+    *,
+    adc_ok: Optional[bool] = None,
+    tpm_warn: int = 1_000_000,
+    tpm_alert: int = 2_000_000,
+    rpm_warn: int = 12,
+    rpm_alert: int = 20,
+) -> str:
+    """Compute advisory GCP channel gate: GREEN, WARN_RATE, ALERT_RATE, or ALERT_ADC."""
+    if adc_ok is False:
+        return "ALERT_ADC"
+    if quota.burn.gcp_tpm_60 >= tpm_alert or quota.burn.gcp_rpm_60 >= rpm_alert:
+        return "ALERT_RATE"
+    if quota.burn.gcp_tpm_60 >= tpm_warn or quota.burn.gcp_rpm_60 >= rpm_warn:
+        return "WARN_RATE"
     return "GREEN"
 
 
@@ -192,48 +212,48 @@ def compute_quota_pace(
 
 
 def _bucket_pcts(quota: QuotaSnapshot) -> dict[str, Any]:
-    pro_5h: Optional[float] = None
-    pro_wk: Optional[float] = None
-    pro_5h_ref = ""
-    pro_wk_ref = ""
+    sub_5h: Optional[float] = None
+    sub_wk: Optional[float] = None
+    sub_5h_ref = ""
+    sub_wk_ref = ""
     claude_5h: Optional[float] = None
     claude_wk: Optional[float] = None
     for b in quota.buckets:
         upper = b.group_name.upper()
         if "GEMINI MODELS" in upper:
-            pro_5h = b.five_hour_pct
-            pro_wk = b.weekly_pct
-            pro_5h_ref = b.five_hour_refresh
-            pro_wk_ref = b.weekly_refresh
+            sub_5h = b.five_hour_pct
+            sub_wk = b.weekly_pct
+            sub_5h_ref = b.five_hour_refresh
+            sub_wk_ref = b.weekly_refresh
         elif "CLAUDE" in upper:
             claude_5h = b.five_hour_pct
             claude_wk = b.weekly_pct
 
     anchor = quota.pty_fetched_epoch if quota.pty_fetched_epoch > 0 else int(time.time())
-    pro_5h_reset_at: Optional[int] = None
-    if "available" in pro_5h_ref.lower():
-        pro_5h_reset_at = 0
+    sub_5h_reset_at: Optional[int] = None
+    if "available" in sub_5h_ref.lower():
+        sub_5h_reset_at = 0
     else:
-        sec_5h = parse_refresh_seconds(pro_5h_ref)
+        sec_5h = parse_refresh_seconds(sub_5h_ref)
         if sec_5h is not None:
-            pro_5h_reset_at = anchor + sec_5h
+            sub_5h_reset_at = anchor + sec_5h
 
-    pro_wk_reset_at: Optional[int] = None
-    if "available" in pro_wk_ref.lower():
-        pro_wk_reset_at = 0
+    sub_wk_reset_at: Optional[int] = None
+    if "available" in sub_wk_ref.lower():
+        sub_wk_reset_at = 0
     else:
-        sec_wk = parse_refresh_seconds(pro_wk_ref)
+        sec_wk = parse_refresh_seconds(sub_wk_ref)
         if sec_wk is not None:
-            pro_wk_reset_at = anchor + sec_wk
+            sub_wk_reset_at = anchor + sec_wk
 
     return {
-        "pro_5h_pct": pro_5h,
-        "pro_wk_pct": pro_wk,
+        "sub_5h_pct": sub_5h,
+        "sub_wk_pct": sub_wk,
         "claude_5h_pct": claude_5h,
         "claude_wk_pct": claude_wk,
-        "pro_5h_refresh_text": pro_5h_ref,
-        "pro_5h_reset_at_epoch": pro_5h_reset_at,
-        "pro_wk_reset_at_epoch": pro_wk_reset_at,
+        "sub_5h_refresh_text": sub_5h_ref,
+        "sub_5h_reset_at_epoch": sub_5h_reset_at,
+        "sub_wk_reset_at_epoch": sub_wk_reset_at,
     }
 
 
@@ -298,13 +318,35 @@ class StateStore:
                     )
                     ch = u.get("channels") or {}
                     br = u.get("burn") or {}
+                    raw_by_ch = br.get("by_channel") or {}
+                    by_channel: dict[str, ChannelBurnSummary] = {}
+                    if isinstance(raw_by_ch, dict):
+                        for ch_name, ch_val in raw_by_ch.items():
+                            if not isinstance(ch_val, dict):
+                                continue
+                            by_channel[str(ch_name)] = ChannelBurnSummary(
+                                tokens_1h=int(ch_val.get("tokens_1h") or 0),
+                                tokens_24h=int(ch_val.get("tokens_24h") or 0),
+                                cache_hit_rate=float(ch_val.get("cache_hit_rate") or 0.0),
+                                active_sessions=int(ch_val.get("active_sessions") or 0),
+                                by_model_24h={
+                                    str(k): int(v) for k, v in (ch_val.get("by_model_24h") or {}).items()
+                                },
+                            )
+                    raw_gate = str(u.get("quota_gate", "GREEN"))
+                    if raw_gate == "WARN_PRO":
+                        raw_gate = "WARN_SUB"
                     self.quota = QuotaSnapshot(
                         fetched_at=str(u.get("fetched_at", "")),
                         account=str(u.get("account", "")),
                         buckets=buckets,
                         channels=ProcessChannelInfo(
-                            pro_count=int(ch.get("pro_count") or u.get("pro_count") or 0),
-                            gcp_count=int(ch.get("gcp_count") or u.get("gcp_count") or 0),
+                            sub_count=int(
+                                ch.get("sub_count")
+                                if ch.get("sub_count") is not None
+                                else (ch.get("pro_count") or u.get("sub_count") or u.get("pro_count") or 0)
+                            ),
+                            gcp_count=int(ch.get("gcp_count") if ch.get("gcp_count") is not None else (u.get("gcp_count") or 0)),
                             quota_project=str(ch.get("quota_project", "")),
                             active_auth_method=str(ch.get("active_auth_method", "")),
                         ),
@@ -316,8 +358,13 @@ class StateStore:
                             by_model_24h={
                                 str(k): int(v) for k, v in (br.get("by_model_24h") or {}).items()
                             },
+                            by_channel=by_channel,
+                            gcp_tpm_60=int(br.get("gcp_tpm_60") or u.get("gcp_tpm_60") or 0),
+                            gcp_rpm_60=int(br.get("gcp_rpm_60") or u.get("gcp_rpm_60") or 0),
+                            gcp_active_cids=int(br.get("gcp_active_cids") or u.get("gcp_active_cids") or 0),
                         ),
-                        quota_gate=str(u.get("quota_gate", "GREEN")),
+                        quota_gate=raw_gate,
+                        gcp_gate=str(u.get("gcp_gate", "GREEN")),
                         source="cache",
                         pty_fetched_epoch=int(u.get("pty_fetched_epoch") or 0),
                         error=u.get("error"),
@@ -364,6 +411,10 @@ class StateStore:
                     colab_source=str(c.get("colab_source", "drive")),
                     colab_balance_cu=c.get("colab_balance_cu"),
                     colab_usage_rate=str(c.get("colab_usage_rate", "")),
+                    adc_ok=c.get("adc_ok"),
+                    adc_error=c.get("adc_error"),
+                    adc_project_id=str(c.get("adc_project_id") or ""),
+                    adc_project_name=str(c.get("adc_project_name") or ""),
                     error=c.get("error"),
                     stale=bool(c.get("stale", False)),
                 )
@@ -404,11 +455,14 @@ class StateStore:
     def _build_usage_payload(self, quota: QuotaSnapshot) -> dict[str, Any]:
         data = sanitize_for_json(quota)
         data.update(_bucket_pcts(quota))
-        data["pro_count"] = quota.channels.pro_count
+        data["sub_count"] = quota.channels.sub_count
         data["gcp_count"] = quota.channels.gcp_count
         data["tokens_1h"] = quota.burn.tokens_1h
         data["tokens_24h"] = quota.burn.tokens_24h
         data["cache_hit_rate"] = quota.burn.cache_hit_rate
+        data["gcp_tpm_60"] = quota.burn.gcp_tpm_60
+        data["gcp_rpm_60"] = quota.burn.gcp_rpm_60
+        data["gcp_active_cids"] = quota.burn.gcp_active_cids
         return data
 
     def _build_cloud_payload(self) -> dict[str, Any]:
@@ -543,19 +597,96 @@ class StateStore:
         except OSError:
             pass
 
+        ch_map_dir = self.cache_dir / "ch_map"
+        if ch_map_dir.is_dir():
+            try:
+                for entry in ch_map_dir.iterdir():
+                    if entry.is_file() and entry.stat().st_mtime < session_cutoff:
+                        try:
+                            entry.unlink()
+                        except OSError:
+                            pass
+            except OSError:
+                pass
+
+    def _read_gcp_thresholds(self) -> tuple[int, int, int, int]:
+        from .statusline_config import (
+            DEFAULT_GCP_RPM_ALERT,
+            DEFAULT_GCP_RPM_WARN,
+            DEFAULT_GCP_TPM_ALERT,
+            DEFAULT_GCP_TPM_WARN,
+            load_statusline_config,
+        )
+
+        cloud_cfg = load_statusline_config().get("cloud") or {}
+        def _pos(key: str, default: int, env_key: str) -> int:
+            raw_env = os.environ.get(env_key, "").strip()
+            if raw_env.isdigit() and int(raw_env) > 0:
+                return int(raw_env)
+            val = cloud_cfg.get(key)
+            if isinstance(val, int) and not isinstance(val, bool) and val > 0:
+                return val
+            return default
+
+        return (
+            _pos("gcp_tpm_warn", DEFAULT_GCP_TPM_WARN, "FAIZ_GCP_TPM_WARN"),
+            _pos("gcp_tpm_alert", DEFAULT_GCP_TPM_ALERT, "FAIZ_GCP_TPM_ALERT"),
+            _pos("gcp_rpm_warn", DEFAULT_GCP_RPM_WARN, "FAIZ_GCP_RPM_WARN"),
+            _pos("gcp_rpm_alert", DEFAULT_GCP_RPM_ALERT, "FAIZ_GCP_RPM_ALERT"),
+        )
+
     async def publish_quota(self, quota: QuotaSnapshot) -> QuotaSnapshot:
         gate = compute_quota_gate(quota)
+        tpm_w, tpm_a, rpm_w, rpm_a = self._read_gcp_thresholds()
+        adc_ok = self.cloud.adc_ok if self.cloud is not None else None
+        g_gate = compute_gcp_gate(
+            quota,
+            adc_ok=adc_ok,
+            tpm_warn=tpm_w,
+            tpm_alert=tpm_a,
+            rpm_warn=rpm_w,
+            rpm_alert=rpm_a,
+        )
         pty_ep = quota.pty_fetched_epoch
         fetched_at = quota.fetched_at
-        if pty_ep <= 0 and quota.source == "cache" and self.usage_cache_path.exists():
+        buckets = quota.buckets
+        account = quota.account
+        if quota.source in {"cache", "local"} and self.usage_cache_path.exists():
             try:
                 old = json.loads(self.usage_cache_path.read_text(encoding="utf-8"))
-                pty_ep = int(old.get("pty_fetched_epoch") or self.usage_cache_path.stat().st_mtime)
-                if old.get("fetched_at"):
-                    fetched_at = str(old["fetched_at"])
+                if isinstance(old, dict):
+                    if pty_ep <= 0:
+                        pty_ep = int(old.get("pty_fetched_epoch") or self.usage_cache_path.stat().st_mtime)
+                        if old.get("fetched_at"):
+                            fetched_at = str(old["fetched_at"])
+                    if not buckets and old.get("buckets"):
+                        buckets = tuple(
+                            ModelBucketQuota(
+                                group_name=str(b.get("group_name", "")),
+                                models=tuple(str(m) for m in (b.get("models") or ())),
+                                weekly_pct=b.get("weekly_pct"),
+                                weekly_refresh=str(b.get("weekly_refresh", "")),
+                                five_hour_pct=b.get("five_hour_pct"),
+                                five_hour_refresh=str(b.get("five_hour_refresh", "")),
+                            )
+                            for b in (old.get("buckets") or ())
+                            if isinstance(b, dict)
+                        )
+                    if not account and old.get("account"):
+                        account = str(old["account"])
             except Exception:
                 pass
-        normalized = replace(quota, quota_gate=gate, pty_fetched_epoch=pty_ep, fetched_at=fetched_at)
+        normalized = replace(
+            quota,
+            quota_gate=gate,
+            gcp_gate=g_gate,
+            pty_fetched_epoch=pty_ep,
+            fetched_at=fetched_at,
+            buckets=buckets,
+            account=account,
+        )
+        if normalized.buckets != quota.buckets:
+            normalized = replace(normalized, quota_gate=compute_quota_gate(normalized))
         self.quota = normalized
         atomic_write_json(self.usage_cache_path, self._build_usage_payload(normalized))
         self._maybe_gc_stale_cache_files()

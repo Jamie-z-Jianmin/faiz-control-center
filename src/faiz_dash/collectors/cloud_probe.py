@@ -149,6 +149,10 @@ class CloudProbe:
         self._last_error_kind: str = ""
         self._last_error: str = ""
         self._in_backoff_skip: bool = False
+        self._last_adc_ok: Optional[bool] = None
+        self._last_adc_error: Optional[str] = None
+        self._last_adc_project_id: str = ""
+        self._last_adc_project_name: str = ""
         self._load_backoff()
 
     @property
@@ -244,6 +248,49 @@ class CloudProbe:
                 return qp
         return ""
 
+    async def _resolve_adc_project_identity(self, adc_data: Optional[dict[str, Any]]) -> tuple[str, str]:
+        """Resolve (adc_project_id, adc_project_name) with 24h local cache via gcloud describe."""
+        adc_proj_id = str((adc_data or {}).get("quota_project_id") or "").strip()
+        if not adc_proj_id or adc_proj_id == "your-gcp-project":
+            return "", ""
+
+        name_cache = self.cache_dir / ".gcp_adc_project_name.json"
+        now_ep = time.time()
+        if name_cache.is_file():
+            try:
+                cached = json.loads(name_cache.read_text(encoding="utf-8"))
+                if (
+                    isinstance(cached, dict)
+                    and cached.get("project_id") == adc_proj_id
+                    and cached.get("name")
+                    and (now_ep - float(cached.get("fetched_at") or 0.0)) < 86400.0
+                ):
+                    return adc_proj_id, str(cached["name"]).strip()
+            except Exception:
+                pass
+
+        proj_name = ""
+        if self.gcloud_bin and shutil.which(self.gcloud_bin):
+            res = await run_exec(
+                [self.gcloud_bin, "projects", "describe", adc_proj_id, "--format=value(name)"],
+                semaphore=self.semaphore,
+                timeout=4.0,
+            )
+            if res.returncode == 0:
+                lines = [ln.strip() for ln in res.stdout.splitlines() if ln.strip()]
+                if lines:
+                    proj_name = lines[-1]
+
+        if proj_name:
+            try:
+                atomic_write_json(
+                    name_cache,
+                    {"project_id": adc_proj_id, "name": proj_name, "fetched_at": int(now_ep)},
+                )
+            except Exception:
+                pass
+        return adc_proj_id, proj_name
+
     def _read_adc_data(self) -> Optional[dict[str, Any]]:
         adc_file = self._resolve_adc_path()
         if not adc_file.is_file():
@@ -301,6 +348,8 @@ class CloudProbe:
                     and cached.get("client_id") == client_id
                     and float(cached.get("adc_mtime") or 0.0) == adc_stat.st_mtime
                 ):
+                    self._last_adc_ok = True
+                    self._last_adc_error = None
                     return str(cached["access_token"]), quota_proj, None
             except Exception:
                 pass
@@ -323,13 +372,19 @@ class CloudProbe:
             with urllib.request.urlopen(req, timeout=6.0) as resp:
                 tok_resp = json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
-            return None, quota_proj, redact_secrets(f"ADC OAuth HTTP {exc.code}")
+            err_msg = redact_secrets(f"ADC OAuth HTTP {exc.code}")
+            if exc.code in (400, 401, 403):
+                self._last_adc_ok = False
+                self._last_adc_error = err_msg
+            return None, quota_proj, err_msg
         except (urllib.error.URLError, OSError, TimeoutError, json.JSONDecodeError) as exc:
             return None, quota_proj, redact_secrets(f"ADC OAuth error: {type(exc).__name__}")
 
         access_token = str(tok_resp.get("access_token") or "").strip()
         if not access_token:
-            return None, quota_proj, "ADC OAuth missing access_token"
+            self._last_adc_ok = False
+            self._last_adc_error = "ADC OAuth missing access_token"
+            return None, quota_proj, self._last_adc_error
         try:
             expires_in = int(tok_resp.get("expires_in") or 3600)
         except (TypeError, ValueError):
@@ -347,10 +402,14 @@ class CloudProbe:
             )
         except OSError:
             pass
+        self._last_adc_ok = True
+        self._last_adc_error = None
         return access_token, quota_proj, None
 
     def _fetch_gce_instances_rest_sync(self) -> tuple[Optional[tuple[GceInstanceInfo, ...]], Optional[str]]:
         """Query Compute Engine aggregated/instances REST API using cached ADC token."""
+        self._last_adc_ok = None
+        self._last_adc_error = None
         adc_file = self._resolve_adc_path()
         adc_data: Optional[dict[str, Any]] = None
         if adc_file.is_file():
@@ -411,9 +470,18 @@ class CloudProbe:
                         pass
                     token, quota_proj, tok_err = self._read_or_refresh_adc_token(force_refresh=True)
                     if tok_err or not token:
+                        if self._last_adc_ok is not False:
+                            self._last_adc_ok = False
+                            self._last_adc_error = tok_err or "GCE REST 401 refresh failed"
                         return None, tok_err or "GCE REST 401 refresh failed"
                     pages -= 1
                     continue
+                if exc.code == 401:
+                    self._last_adc_ok = False
+                    self._last_adc_error = "Compute REST HTTP 401"
+                elif exc.code == 403:
+                    self._last_adc_ok = True
+                    self._last_adc_error = None
                 return None, redact_secrets(f"Compute REST HTTP {exc.code}")
             except (urllib.error.URLError, OSError, TimeoutError, json.JSONDecodeError) as exc:
                 return None, redact_secrets(f"Compute REST {type(exc).__name__}")
@@ -446,6 +514,8 @@ class CloudProbe:
             if not page_token:
                 break
 
+        self._last_adc_ok = True
+        self._last_adc_error = None
         return tuple(instances), None
 
     async def _fetch_gce_instances(self) -> tuple[tuple[GceInstanceInfo, ...], Optional[str]]:
@@ -496,6 +566,8 @@ class CloudProbe:
                     provisioning_model=prov,
                 )
             )
+        self._last_adc_ok = True
+        self._last_adc_error = None
         return tuple(instances), None
 
     async def collect(
@@ -509,6 +581,8 @@ class CloudProbe:
         now_ep = now.timestamp()
         mono = time.monotonic()
         caps = self.drive.capabilities()
+        self._last_adc_ok = None
+        self._last_adc_error = None
         raw_backend = str(caps.get("backend") or "rclone").lower()
         drive_backend = "gdrive" if "gdrive" in raw_backend else "rclone"
         drive_configured = caps.get("configured") is not False
@@ -606,12 +680,20 @@ class CloudProbe:
                 except Exception:
                     pass
 
-        # 2. GCE Spot instances — never blocked by Drive backoff
+        # 2. GCE Spot instances + ADC quota project identity — never blocked by Drive backoff
         gce_instances, gce_err = await self._fetch_gce_instances()
         if gce_err:
             errors.append(f"GCE: {gce_err}")
             if self._last_snapshot is not None:
                 gce_instances = self._last_snapshot.gce_instances
+
+        adc_proj_id, adc_proj_name = await self._resolve_adc_project_identity(self._read_adc_data())
+        if adc_proj_id:
+            self._last_adc_project_id = adc_proj_id
+            if adc_proj_name:
+                self._last_adc_project_name = adc_proj_name
+        eff_adc_proj_id = adc_proj_id or self._last_adc_project_id
+        eff_adc_proj_name = adc_proj_name or self._last_adc_project_name
 
         # 3. Drive data-plane (`status.json` enrichment & storage quota) — respects Drive backoff
         drive_status_err: Optional[str] = None
@@ -714,6 +796,10 @@ class CloudProbe:
                 colab_source=colab_source,
                 colab_balance_cu=self._last_colab_balance_cu,
                 colab_usage_rate=self._last_colab_usage_rate,
+                adc_ok=self._last_adc_ok,
+                adc_error=self._last_adc_error,
+                adc_project_id=eff_adc_proj_id,
+                adc_project_name=eff_adc_proj_name,
                 error="; ".join(errors) if errors else None,
                 stale=False,
             )
@@ -731,6 +817,10 @@ class CloudProbe:
                 rclone_shared_client_id=bool(caps.get("shared_client_id", False)),
                 drive_backend=drive_backend,
                 colab_source="drive",
+                adc_ok=self._last_adc_ok,
+                adc_error=self._last_adc_error,
+                adc_project_id=eff_adc_proj_id,
+                adc_project_name=eff_adc_proj_name,
                 error="; ".join(errors) if errors else None,
                 stale=bool(gce_err),
             )
@@ -763,6 +853,10 @@ class CloudProbe:
                 colab_source="drive",
                 colab_balance_cu=self._last_colab_balance_cu,
                 colab_usage_rate=self._last_colab_usage_rate,
+                adc_ok=self._last_adc_ok if self._last_adc_ok is not None else self._last_snapshot.adc_ok,
+                adc_error=self._last_adc_error if self._last_adc_ok is not None else self._last_snapshot.adc_error,
+                adc_project_id=eff_adc_proj_id or self._last_snapshot.adc_project_id,
+                adc_project_name=eff_adc_proj_name or self._last_snapshot.adc_project_name,
                 error="; ".join(errors) if errors else "Colab probe failed",
                 stale=True,
             )
@@ -790,6 +884,10 @@ class CloudProbe:
             colab_source="drive",
             colab_balance_cu=self._last_colab_balance_cu,
             colab_usage_rate=self._last_colab_usage_rate,
+            adc_ok=self._last_adc_ok,
+            adc_error=self._last_adc_error,
+            adc_project_id=eff_adc_proj_id,
+            adc_project_name=eff_adc_proj_name,
             error="; ".join(errors) if errors else None,
             stale=not colab_drive_ok,
         )

@@ -60,6 +60,10 @@ DEFAULT_CLOUD_PATHS: dict[str, str] = {
     "projects_root": "Projects",
 }
 GCP_THRESHOLD_KEYS = ("gcp_tpm_warn", "gcp_tpm_alert", "gcp_rpm_warn", "gcp_rpm_alert")
+DEFAULT_GCP_TPM_WARN = 1_000_000
+DEFAULT_GCP_TPM_ALERT = 2_000_000
+DEFAULT_GCP_RPM_WARN = 12
+DEFAULT_GCP_RPM_ALERT = 20
 
 DEFAULT_STATUSLINE_CONFIG: dict[str, Any] = {
     "version": 1,

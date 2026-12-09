@@ -11,10 +11,12 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from faiz_dash.models import (
+    ChannelBurnSummary,
     ColabGcpSnapshot,
     MailboxSnapshot,
     ModelBucketQuota,
     QuotaSnapshot,
+    TokenBurnStats,
 )
 from faiz_dash.statusline_config import (
     get_cloud_settings,
@@ -23,7 +25,14 @@ from faiz_dash.statusline_config import (
     save_statusline_config,
     write_auto_dock_enabled,
 )
-from faiz_dash.store import StateStore, compute_quota_gate, parse_refresh_seconds, summarize_probe_error
+from faiz_dash.store import (
+    StateStore,
+    compute_gcp_gate,
+    compute_quota_pace,
+    compute_quota_gate,
+    parse_refresh_seconds,
+    summarize_probe_error,
+)
 from faiz_dash.ui.layout import LayoutManager
 
 
@@ -54,7 +63,17 @@ class TestLayoutAndStore(unittest.IsolatedAsyncioTestCase):
                     ModelBucketQuota("CLAUDE AND GPT MODELS", weekly_pct=100.0, five_hour_pct=100.0),
                 ),
             )
-            self.assertEqual(compute_quota_gate(q_warn), "WARN_PRO")
+            self.assertEqual(compute_quota_gate(q_warn), "WARN_SUB")
+            self.assertEqual(compute_gcp_gate(q_ok), "GREEN")
+            self.assertEqual(compute_gcp_gate(q_ok, adc_ok=False), "ALERT_ADC")
+            self.assertEqual(
+                compute_gcp_gate(QuotaSnapshot(fetched_at="x", burn=TokenBurnStats(gcp_tpm_60=1_200_000))),
+                "WARN_RATE",
+            )
+            self.assertEqual(
+                compute_gcp_gate(QuotaSnapshot(fetched_at="x", burn=TokenBurnStats(gcp_rpm_60=25))),
+                "ALERT_RATE",
+            )
 
             q_green = QuotaSnapshot(
                 fetched_at="2026-11-18T10:00:00Z",
@@ -186,8 +205,59 @@ class TestLayoutAndStore(unittest.IsolatedAsyncioTestCase):
                 )
             )
             data = json.loads((cache_dir / "usage_snapshot.json").read_text(encoding="utf-8"))
-            self.assertEqual(data["pro_5h_reset_at_epoch"], 1795000000 + 3 * 3600 + 32 * 60)
-            self.assertEqual(data["pro_5h_refresh_text"], "Refreshes in 3h 32m")
+            self.assertEqual(data["sub_5h_reset_at_epoch"], 1795000000 + 3 * 3600 + 32 * 60)
+            self.assertEqual(data["sub_5h_refresh_text"], "Refreshes in 3h 32m")
+
+    async def test_store_hydrates_legacy_pro_keys_and_gcp_burn_and_ch_map_gc(self) -> None:
+        import os
+        import time
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_dir = Path(tmp)
+            ch_dir = cache_dir / "ch_map"
+            ch_dir.mkdir(parents=True)
+            old_ch = ch_dir / "old.log"
+            fresh_ch = ch_dir / "fresh.log"
+            old_ch.write_text("1\t1\tsub\n", encoding="utf-8")
+            fresh_ch.write_text("1\t1\tgcp\n", encoding="utf-8")
+            old_ts = time.time() - 8 * 86400
+            os.utime(old_ch, (old_ts, old_ts))
+
+            (cache_dir / "usage_snapshot.json").write_text(
+                json.dumps({
+                    "fetched_at": "2026-12-09T00:00:00Z",
+                    "pro_5h_pct": 14.0,
+                    "pro_wk_pct": 55.0,
+                    "quota_gate": "WARN_PRO",
+                    "gcp_gate": "WARN_RATE",
+                    "pro_count": 2,
+                    "gcp_count": 1,
+                    "burn": {
+                        "tokens_1h": 5000,
+                        "tokens_24h": 15000,
+                        "gcp_tpm_60": 1_100_000,
+                        "gcp_rpm_60": 4,
+                        "gcp_active_cids": 1,
+                        "by_channel": {
+                            "sub": {"tokens_1h": 1000, "tokens_24h": 5000},
+                            "gcp": {"tokens_1h": 4000, "tokens_24h": 10000},
+                        },
+                    },
+                }),
+                encoding="utf-8",
+            )
+            store = StateStore(cache_dir=cache_dir)
+            assert store.quota is not None
+            self.assertEqual(store.quota.quota_gate, "WARN_SUB")
+            self.assertEqual(store.quota.gcp_gate, "WARN_RATE")
+            self.assertEqual(store.quota.channels.sub_count, 2)
+            self.assertEqual(store.quota.channels.pro_count, 2)
+            self.assertEqual(store.quota.burn.gcp_tpm_60, 1_100_000)
+            self.assertEqual(store.quota.burn.by_channel["gcp"].tokens_1h, 4000)
+
+            await store.publish_quota(store.quota)
+            self.assertFalse(old_ch.exists())
+            self.assertTrue(fresh_ch.exists())
 
     def test_statusline_config_load_save_and_defaults(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

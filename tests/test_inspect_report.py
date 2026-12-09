@@ -286,8 +286,56 @@ class TestInspectReport(unittest.TestCase):
             store = StateStore(cache_dir=cache)
             payload = collect_inspect_payload(store, telemetry_db=cache / "none.db", telemetry_script=cache / "none.py", now_epoch=float(now_ep))
             md = format_inspect_output(payload, as_json=False)
+            self.assertIn("Spot", md)
             self.assertIn("CU: `412.7` (2.1/hr)", md)
             self.assertIn("spot-a · n2-standard-4 · Spot · 2h00m", md)
+
+    def test_inspect_renders_sub_gcp_channel_split_and_adc_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            now_ep = 1_800_000_000
+            (cache / "usage_snapshot.json").write_text(
+                json.dumps({
+                    "fetched_at": "2026-12-09T10:00:00Z",
+                    "source": "local",
+                    "quota_gate": "WARN_PRO",
+                    "gcp_gate": "ALERT_RATE",
+                    "channels": {"sub_count": 1, "gcp_count": 2, "quota_project": "faiz-vertex"},
+                    "burn": {
+                        "tokens_1h": 500_000,
+                        "tokens_24h": 2_500_000,
+                        "cache_hit_rate": 0.91,
+                        "gcp_tpm_60": 2_200_000,
+                        "gcp_rpm_60": 6,
+                        "gcp_active_cids": 2,
+                        "by_channel": {
+                            "sub": {"tokens_1h": 100_000, "tokens_24h": 500_000, "cache_hit_rate": 0.95, "active_sessions": 1, "by_model_24h": {"claude-sonnet": 500_000}},
+                            "gcp": {"tokens_1h": 400_000, "tokens_24h": 2_000_000, "cache_hit_rate": 0.90, "active_sessions": 2, "by_model_24h": {"gemini-4-hydrogen": 2_000_000}},
+                            "legacy": {"tokens_1h": 0, "tokens_24h": 50_000, "cache_hit_rate": 0.5, "active_sessions": 1},
+                        },
+                    },
+                }),
+                encoding="utf-8",
+            )
+            (cache / "cloud_snapshot.json").write_text(
+                json.dumps({
+                    "fetched_at": "2026-12-09T10:00:00Z",
+                    "colab_state": "NOT_CONFIGURED",
+                    "adc_ok": False,
+                    "adc_error": "OAuth HTTP 400: invalid_grant",
+                }),
+                encoding="utf-8",
+            )
+            store = StateStore(cache_dir=cache)
+            payload = collect_inspect_payload(store, telemetry_db=cache / "none.db", telemetry_script=cache / "none.py", now_epoch=float(now_ep))
+            md = format_inspect_output(payload, as_json=False)
+            self.assertIn("Sub:WARN_SUB", md)
+            self.assertIn("GCP:ALERT_RATE", md)
+            self.assertIn("ADC: `INVALID`", md)
+            self.assertIn("GCP Live (60s): `2.20M TPM` | `6 RPM` | Active Sessions: `2`", md)
+            self.assertIn("| Sub | 100.0k | 500.0k |", md)
+            self.assertIn("| GCP | 400.0k | 2.00M |", md)
+            self.assertIn("| Legacy | 0 | 50.0k |", md)
 
 
 if __name__ == "__main__":

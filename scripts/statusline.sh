@@ -159,8 +159,10 @@ if [ -n "$t_path" ]; then
 fi
 
 # Single stat pass across cache, transcript & bg stamps
-u_mt=0; c_mt=0; t_mtime=0; t_sz=0; s_mtime=0; p_mt=0; c_st_mt=0
+now_ts=$(date +%s 2>/dev/null || echo 0)
+u_mt=0; c_mt=0; t_mtime=0; t_sz=0; s_mtime=0; p_mt=0; l_mt=0; c_st_mt=0
 pty_stamp="$CACHE_DIR/.bg_pty_ts"
+local_stamp="$CACHE_DIR/.bg_local_ts"
 cloud_stamp="$CACHE_DIR/.bg_cloud_ts"
 backoff_file="$CACHE_DIR/cloud_backoff.json"
 stat_files=()
@@ -170,6 +172,7 @@ stat_files=()
 if [ "${FAIZ_STATUSLINE_NO_BG:-0}" != "1" ]; then
     [ -n "$SPEED_CACHE" ] && [ -s "$SPEED_CACHE" ] && stat_files+=("$SPEED_CACHE")
     [ -e "$pty_stamp" ] && stat_files+=("$pty_stamp")
+    [ -e "$local_stamp" ] && stat_files+=("$local_stamp")
     [ -e "$cloud_stamp" ] && stat_files+=("$cloud_stamp")
 fi
 if [ "${#stat_files[@]}" -gt 0 ]; then
@@ -189,6 +192,7 @@ if [ "${#stat_files[@]}" -gt 0 ]; then
             "$CLOUD_CACHE") c_mt="$sm" ;;
             "$SPEED_CACHE") s_mtime="$sm" ;;
             "$pty_stamp") p_mt="$sm" ;;
+            "$local_stamp") l_mt="$sm" ;;
             "$cloud_stamp") c_st_mt="$sm" ;;
             *)
                 if [ -n "$t_path" ] && [ "$sn" = "$t_path" ]; then
@@ -198,6 +202,149 @@ if [ "${#stat_files[@]}" -gt 0 ]; then
                 ;;
         esac
     done <<< "$stat_out"
+fi
+
+# Self-sync ch_map channel watermark if hooks missed or file grew
+if [ -n "$t_key" ] && [ "$t_sz" -gt 0 ] 2>/dev/null; then
+    _cur_ch="sub"
+    [ "${AGY_ADC_AUTH:-0}" = "1" ] && _cur_ch="gcp"
+    _ch_dir="$CACHE_DIR/ch_map"
+    _ch_log="${_ch_dir}/${t_key}.log"
+    _last_ch_off=-1
+    _last_ch_nm=""
+    if [ -s "$_ch_log" ]; then
+        _last_ch_line=""
+        while IFS= read -r _cl; do
+            [ -n "$_cl" ] && _last_ch_line="$_cl"
+        done < "$_ch_log"
+        IFS=$'\t' read -r _last_ch_off _ _last_ch_nm <<< "$_last_ch_line"
+    fi
+    if [ "$_last_ch_nm" != "$_cur_ch" ] || ! [[ "${_last_ch_off:-}" =~ ^[0-9]+$ ]] || [ "$t_sz" -gt "$_last_ch_off" ]; then
+        mkdir -p "$_ch_dir" 2>/dev/null || true
+        printf '%s\t%s\t%s\n' "$t_sz" "$now_ts" "$_cur_ch" >> "$_ch_log" 2>/dev/null || true
+    fi
+fi
+
+# In GCP mode, sync current active session's 90s gcp_win/<cid>.tsv (if stale) and aggregate all active sessions
+gcp_win_tpm=0; gcp_win_rpm=0; gcp_win_cids=0
+if [ "${AGY_ADC_AUTH:-0}" = "1" ]; then
+    _gcp_win_dir="$CACHE_DIR/gcp_win"
+    if [ -n "$t_key" ] && [ -n "$t_path" ] && [ -s "$t_path" ] && [ "$t_mtime" -ge "$((now_ts - 90))" ] 2>/dev/null; then
+        _tsv_file="${_gcp_win_dir}/${t_key}.tsv"
+        _tsv_hdr=""
+        [ -f "$_tsv_file" ] && IFS= read -r _tsv_hdr < "$_tsv_file" 2>/dev/null || true
+        _tsv_sz="${_tsv_hdr#\# sz=}"
+        if [ ! -f "$_tsv_file" ] || [ "$_tsv_sz" != "$t_sz" ]; then
+            mkdir -p "$_gcp_win_dir" 2>/dev/null || true
+            _tsv_cut=$((now_ts - 90))
+            if [ "$t_sz" -gt 0 ] 2>/dev/null && [ "$t_sz" -le 32768 ] 2>/dev/null; then
+                _tsv_rows=$("$JQ_BIN" -Rrn --argjson cut "$_tsv_cut" '
+                  def iso_ep:
+                    if type != "string" then null
+                    else
+                      (try capture("^(?<base>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\\.[0-9]+)?(?<tz>Z|[+-][0-9]{2}:[0-9]{2})?$") catch null) as $m |
+                      if $m == null then null
+                      else
+                        (($m.base + "Z") | fromdateiso8601? // null) as $b |
+                        if $b == null then null
+                        elif ($m.tz == null or $m.tz == "" or $m.tz == "Z") then $b
+                        else
+                          ($m.tz[0:1]) as $s |
+                          ((($m.tz[1:2] | tonumber) * 10) + ($m.tz[2:3] | tonumber)) as $h |
+                          ((($m.tz[4:5] | tonumber) * 10) + ($m.tz[5:6] | tonumber)) as $mi |
+                          (($h * 3600) + ($mi * 60)) as $o |
+                          if $s == "+" then ($b - $o) else ($b + $o) end
+                        end
+                      end
+                    end;
+                  [ inputs | select(length > 0) | try fromjson catch empty |
+                    select(type == "object" and .type == "PLANNER_RESPONSE") |
+                    (.created_at | iso_ep) as $ts |
+                    select($ts != null and $ts >= $cut) |
+                    {idx: (.step_index // null), ts: $ts, g: ((.input_tokens // 0) + (.cache_read_tokens // 0) + (.output_tokens // 0))}
+                  ] |
+                  reduce .[] as $r ({seen:{}, items:[]};
+                    if $r.idx != null then
+                      ($r.idx | tostring) as $k |
+                      if .seen[$k] != null then .items[.seen[$k]] = $r
+                      else .seen[$k] = (.items | length) | .items += [$r] end
+                    else .items += [$r] end
+                  ) |
+                  .items[] | "\(.idx // "")\t\(.ts)\t\(.g)"
+                ' < "$t_path" 2>/dev/null || true)
+            else
+                _tsv_rows=$(tail -n 120 "$t_path" 2>/dev/null | tail -c 131072 | "$JQ_BIN" -Rrn --argjson cut "$_tsv_cut" '
+                  def iso_ep:
+                    if type != "string" then null
+                    else
+                      (try capture("^(?<base>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\\.[0-9]+)?(?<tz>Z|[+-][0-9]{2}:[0-9]{2})?$") catch null) as $m |
+                      if $m == null then null
+                      else
+                        (($m.base + "Z") | fromdateiso8601? // null) as $b |
+                        if $b == null then null
+                        elif ($m.tz == null or $m.tz == "" or $m.tz == "Z") then $b
+                        else
+                          ($m.tz[0:1]) as $s |
+                          ((($m.tz[1:2] | tonumber) * 10) + ($m.tz[2:3] | tonumber)) as $h |
+                          ((($m.tz[4:5] | tonumber) * 10) + ($m.tz[5:6] | tonumber)) as $mi |
+                          (($h * 3600) + ($mi * 60)) as $o |
+                          if $s == "+" then ($b - $o) else ($b + $o) end
+                        end
+                      end
+                    end;
+                  [ inputs | select(length > 0) | try fromjson catch empty |
+                    select(type == "object" and .type == "PLANNER_RESPONSE") |
+                    (.created_at | iso_ep) as $ts |
+                    select($ts != null and $ts >= $cut) |
+                    {idx: (.step_index // null), ts: $ts, g: ((.input_tokens // 0) + (.cache_read_tokens // 0) + (.output_tokens // 0))}
+                  ] |
+                  reduce .[] as $r ({seen:{}, items:[]};
+                    if $r.idx != null then
+                      ($r.idx | tostring) as $k |
+                      if .seen[$k] != null then .items[.seen[$k]] = $r
+                      else .seen[$k] = (.items | length) | .items += [$r] end
+                    else .items += [$r] end
+                  ) |
+                  .items[] | "\(.idx // "")\t\(.ts)\t\(.g)"
+                ' 2>/dev/null || true)
+            fi
+            {
+                printf '# sz=%s\n' "$t_sz"
+                [ -n "$_tsv_rows" ] && printf '%s\n' "$_tsv_rows"
+            } > "${_tsv_file}.tmp.$$" 2>/dev/null && mv -f "${_tsv_file}.tmp.$$" "$_tsv_file" 2>/dev/null || true
+        fi
+    fi
+    if [ -d "$_gcp_win_dir" ]; then
+        _has_tsv=0
+        for _tf in "$_gcp_win_dir"/*.tsv; do
+            if [ -e "$_tf" ]; then
+                _has_tsv=1
+                break
+            fi
+        done
+        if [ "$_has_tsv" -eq 1 ]; then
+            _awk_res=$(/usr/bin/awk -F'\t' -v cut="$((now_ts - 60))" -v ceil="$((now_ts + 10))" '
+              /^#/ || NF < 3 { next }
+              {
+                ts = $2 + 0; tok = $3 + 0;
+                if (ts >= cut && ts <= ceil) {
+                  tpm += tok;
+                  rpm += 1;
+                  cids[FILENAME] = 1;
+                }
+              }
+              END {
+                ac = 0;
+                for (k in cids) ac++;
+                printf "%d\t%d\t%d\n", tpm, rpm, ac;
+              }
+            ' "$_gcp_win_dir"/*.tsv 2>/dev/null || true)
+            IFS=$'\t' read -r _wt _wr _wc <<< "$_awk_res"
+            [[ "${_wt:-}" =~ ^[0-9]+$ ]] && gcp_win_tpm="$_wt"
+            [[ "${_wr:-}" =~ ^[0-9]+$ ]] && gcp_win_rpm="$_wr"
+            [[ "${_wc:-}" =~ ^[0-9]+$ ]] && gcp_win_cids="$_wc"
+        fi
+    fi
 fi
 
 if [ -n "$t_path" ] && [ -s "$t_path" ] && [ "${FAIZ_STATUSLINE_NO_BG:-0}" != "1" ] && [ "$t_mtime" -gt "$s_mtime" ]; then
@@ -236,28 +383,40 @@ fi
 
 # Debounced non-blocking background refresh (never blocks jq rendering)
 if [ "${FAIZ_STATUSLINE_NO_BG:-0}" != "1" ] && [ -x "$DASH_BIN" ]; then
-    now_ts=$(date +%s 2>/dev/null || echo 0)
     p_last=$([ "$p_mt" -gt 0 ] && echo $((now_ts - p_mt)) || echo 999999)
+    l_last=$([ "$l_mt" -gt 0 ] && echo $((now_ts - l_mt)) || echo 999999)
+    u_age=$([ "$u_mt" -gt 0 ] && echo $((now_ts - u_mt)) || echo 999999)
     c_age=$([ "$c_mt" -gt 0 ] && echo $((now_ts - c_mt)) || echo 999999)
     c_last=$([ "$c_st_mt" -gt 0 ] && echo $((now_ts - c_st_mt)) || echo 999999)
     need_pty=0
+    need_local=0
     need_cloud=0
     has_stdin_quota=0
-    if [[ "$stdin_payload" == *'"quota"'* ]] && [[ "$stdin_payload" =~ \"quota\"[[:space:]]*:[[:space:]]*\{ ]] && [[ "$stdin_payload" =~ \"remaining_fraction\"[[:space:]]*: ]]; then
-        has_stdin_quota=1
-    fi
-    if [ "$has_stdin_quota" -eq 1 ]; then
-        pty_cooldown=600
-        if [ "$p_last" -gt "$pty_cooldown" ]; then
-            need_pty=1
+    if [ "${AGY_ADC_AUTH:-0}" = "1" ]; then
+        local_cooldown=60
+        if [ "$t_mtime" -gt 0 ] && [ $((now_ts - t_mtime)) -lt 120 ]; then
+            local_cooldown=20
+        fi
+        if [ "$u_mt" -eq 0 ] || { [ "$u_age" -gt "$local_cooldown" ] && [ "$l_last" -gt "$local_cooldown" ]; }; then
+            need_local=1
         fi
     else
-        pty_cooldown=180
-        if [ "$t_mtime" -gt 0 ] && [ $((now_ts - t_mtime)) -lt 120 ]; then
-            pty_cooldown=20
+        if [[ "$stdin_payload" == *'"quota"'* ]] && [[ "$stdin_payload" =~ \"quota\"[[:space:]]*:[[:space:]]*\{ ]] && [[ "$stdin_payload" =~ \"remaining_fraction\"[[:space:]]*: ]]; then
+            has_stdin_quota=1
         fi
-        if [ "$u_mt" -eq 0 ] || [ "$p_last" -gt "$pty_cooldown" ]; then
-            need_pty=1
+        if [ "$has_stdin_quota" -eq 1 ]; then
+            pty_cooldown=600
+            if [ "$p_last" -gt "$pty_cooldown" ]; then
+                need_pty=1
+            fi
+        else
+            pty_cooldown=180
+            if [ "$t_mtime" -gt 0 ] && [ $((now_ts - t_mtime)) -lt 120 ]; then
+                pty_cooldown=20
+            fi
+            if [ "$u_mt" -eq 0 ] || [ "$p_last" -gt "$pty_cooldown" ]; then
+                need_pty=1
+            fi
         fi
     fi
     cloud_cooldown=300
@@ -297,15 +456,25 @@ if [ "${FAIZ_STATUSLINE_NO_BG:-0}" != "1" ] && [ -x "$DASH_BIN" ]; then
         fi
     fi
 
-    if [ "$need_pty" -eq 1 ] || [ "$need_cloud" -eq 1 ]; then
+    if [ "$need_pty" -eq 1 ] || [ "$need_local" -eq 1 ] || [ "$need_cloud" -eq 1 ]; then
         mkdir -p "$CACHE_DIR" 2>/dev/null || true
         lock_d="$CACHE_DIR/bg_refresh.lock.d"
         if [ -d "$lock_d" ]; then
-            l_mt=$(_file_mtime "$lock_d")
-            [ "$l_mt" -gt 0 ] && [ $((now_ts - l_mt)) -gt 45 ] && rmdir "$lock_d" 2>/dev/null || true
+            lk_mt=$(_file_mtime "$lock_d")
+            [ "$lk_mt" -gt 0 ] && [ $((now_ts - lk_mt)) -gt 45 ] && rmdir "$lock_d" 2>/dev/null || true
         fi
         if mkdir "$lock_d" 2>/dev/null; then
-            if [ "$need_pty" -eq 1 ] && [ "$need_cloud" -eq 1 ]; then
+            if [ "${AGY_ADC_AUTH:-0}" = "1" ]; then
+                if [ "$need_cloud" -eq 1 ]; then
+                    touch "$cloud_stamp" "$local_stamp" 2>/dev/null || true
+                    ( FAIZ_NO_DASH=1 "$DASH_BIN" --once-json --no-pty >/dev/null 2>&1; rmdir "$lock_d" 2>/dev/null || true ) </dev/null >/dev/null 2>&1 &
+                elif [ "$need_local" -eq 1 ]; then
+                    touch "$local_stamp" 2>/dev/null || true
+                    ( FAIZ_NO_DASH=1 "$DASH_BIN" --once-json --quota-only --no-pty >/dev/null 2>&1; rmdir "$lock_d" 2>/dev/null || true ) </dev/null >/dev/null 2>&1 &
+                else
+                    rmdir "$lock_d" 2>/dev/null || true
+                fi
+            elif [ "$need_pty" -eq 1 ] && [ "$need_cloud" -eq 1 ]; then
                 touch "$pty_stamp" "$cloud_stamp" 2>/dev/null || true
                 ( FAIZ_NO_DASH=1 "$DASH_BIN" --once-json >/dev/null 2>&1; rmdir "$lock_d" 2>/dev/null || true ) </dev/null >/dev/null 2>&1 &
             elif [ "$need_pty" -eq 1 ]; then
@@ -369,7 +538,19 @@ if [ "${AGY_ADC_AUTH:-0}" = "1" ]; then
     [[ "${FAIZ_GCP_RPM_ALERT:-}" =~ ^[1-9][0-9]*$ ]] && _v_rpm_a="$FAIZ_GCP_RPM_ALERT"
 fi
 jq_args+=(--argjson is_gcp_mode "$is_gcp_mode" --arg gcp_env_proj "${FAIZ_GCP_PROJECT:-${GOOGLE_CLOUD_PROJECT:-${CLOUDSDK_CORE_PROJECT:-${ANTHROPIC_VERTEX_PROJECT_ID:-}}}}")
+adc_quota_proj=""
+if [ "$is_gcp_mode" = "true" ]; then
+    _adc_file="${GOOGLE_APPLICATION_CREDENTIALS:-$HOME/.config/gcloud/application_default_credentials.json}"
+    if [ -s "$_adc_file" ]; then
+        _adc_txt=$(< "$_adc_file")
+        if [[ "$_adc_txt" =~ \"quota_project_id\"[[:space:]]*:[[:space:]]*\"([^\"]*)\" ]]; then
+            adc_quota_proj="${BASH_REMATCH[1]}"
+        fi
+    fi
+fi
+jq_args+=(--arg adc_quota_proj "$adc_quota_proj")
 jq_args+=(--argjson gcp_tpm_warn_env "$_v_tpm_w" --argjson gcp_tpm_alert_env "$_v_tpm_a" --argjson gcp_rpm_warn_env "$_v_rpm_w" --argjson gcp_rpm_alert_env "$_v_rpm_a")
+jq_args+=(--argjson gcp_win_tpm "$gcp_win_tpm" --argjson gcp_win_rpm "$gcp_win_rpm" --argjson gcp_win_cids "$gcp_win_cids")
 if [ -s "$USAGE_CACHE" ]; then
     jq_args+=(--rawfile u_raw "$USAGE_CACHE")
 else
@@ -415,10 +596,10 @@ jq_args+=(--argjson p_tbl "$p_tbl")
 _re_lang_zh='"language"[[:space:]]*:[[:space:]]*"zh"'
 if [[ "$cfg_raw" =~ $_re_lang_zh ]]; then
     JQ_DISP_LEN='def disp_len: if (test("[\u2e80-\u9fff\uac00-\ud7af\uf900-\uffff]") | not) then length else explode | reduce .[] as $cp (0; . + (if ($cp >= 11904 and $cp <= 40959) or ($cp >= 4352 and $cp <= 4447) or ($cp >= 44032 and $cp <= 55203) or ($cp >= 63744 and $cp <= 65500) then 2 else 1 end)) end;'
-    lang_tbl='{"ctx":"上下文 ","c":"缓","sync":"配额同步中","context":"上下文 ","cold":" 冷却","cache":"缓存 ","live_tag":" · 实时","speed":"速率 ","warn_pro_c":" (Pro低)","warn_pro_2":" (Pro低)","warn_pro":" (Pro低)","session":"本话 ","burn":"消耗 ","full":"满额","soon":"重刷中","reset":"重置 ","sess":"会话 ","online":"在线","mleft_p":" · 余","mleft_s":"分","on":"在线","idle":"停机","stale":"失联!","lim_rate":"限流 · Rate","lim":"限流","to_net":"超时 · Net","to":"超时","gce_s":"台","queue":"队列 ","run":"运行","fail":"失败","r_s":"运","f_s":"败","q_idle":"空闲","done":"完成","m_unit":"分","unv":"未核","q_tag":"待·","f_tag":"败","nocache":"无缓存","rclimit":"rc限流","degraded":"云降级","live":"实时","ago":"前"}'
+    lang_tbl='{"ctx":"上下文 ","c":"缓","sync":"配额同步中","context":"上下文 ","cold":" 冷却","cache":"缓存 ","live_tag":" · 实时","speed":"速率 ","warn_sub_c":" (Sub低)","warn_sub_2":" (Sub低)","warn_sub":" (Sub低)","session":"本话 ","burn":"消耗 ","full":"满额","soon":"重刷中","reset":"重置 ","sess":"会话 ","online":"在线","mleft_p":" · 余","mleft_s":"分","on":"在线","idle":"停机","stale":"失联!","lim_rate":"限流 · Rate","lim":"限流","to_net":"超时 · Net","to":"超时","gce_s":"台","queue":"队列 ","run":"运行","fail":"失败","r_s":"运","f_s":"败","q_idle":"空闲","done":"完成","m_unit":"分","unv":"未核","q_tag":"待·","f_tag":"败","nocache":"无缓存","rclimit":"rc限流","degraded":"云降级","live":"实时","ago":"前"}'
 else
     JQ_DISP_LEN='def disp_len: length;'
-    lang_tbl='{"ctx":"Ctx ","c":"C","sync":"Quota syncing","context":"Context ","cold":" cold","cache":"Cache ","live_tag":" · Live","speed":"Speed ","warn_pro_c":"!","warn_pro_2":" Pro!","warn_pro":" (Pro!)","session":"Session ","burn":"Burn ","full":"Full","soon":"Soon","reset":"Reset ","sess":"Sess ","online":"ONLINE","mleft_p":" · ","mleft_s":"m left","on":"ON","idle":"IDLE","stale":"STALE!","lim_rate":"LIMIT · Rate","lim":"LIMIT","to_net":"TIMEOUT · Net","to":"TIMEOUT","gce_s":"","queue":"Queue ","run":" Run","fail":" Fail","r_s":"R","f_s":"F","q_idle":"Idle","done":" Done","m_unit":"m","unv":"UNV","q_tag":"Q·","f_tag":"F","nocache":"no-cache","rclimit":"rc-limit","degraded":"degraded","live":"live","ago":" ago"}'
+    lang_tbl='{"ctx":"Ctx ","c":"C","sync":"Quota syncing","context":"Context ","cold":" cold","cache":"Cache ","live_tag":" · Live","speed":"Speed ","warn_sub_c":"!","warn_sub_2":" Sub!","warn_sub":" (Sub!)","session":"Session ","burn":"Burn ","full":"Full","soon":"Soon","reset":"Reset ","sess":"Sess ","online":"ONLINE","mleft_p":" · ","mleft_s":"m left","on":"ON","idle":"IDLE","stale":"STALE!","lim_rate":"LIMIT · Rate","lim":"LIMIT","to_net":"TIMEOUT · Net","to":"TIMEOUT","gce_s":"","queue":"Queue ","run":" Run","fail":" Fail","r_s":"R","f_s":"F","q_idle":"Idle","done":" Done","m_unit":"m","unv":"UNV","q_tag":"Q·","f_tag":"F","nocache":"no-cache","rclimit":"rc-limit","degraded":"degraded","live":"live","ago":" ago"}'
 fi
 jq_args+=(--argjson L "$lang_tbl")
 
@@ -564,6 +745,16 @@ if [ "${term_cols:-90}" -lt 190 ] 2>/dev/null || [[ "$cfg_raw" =~ $_re_maxw ]]; 
             .[$pi] |
             if ($lvl >= 2) and ($pi == 0) and (.r == "lbl") and (.t == "GCP ") then
               .t = "G "
+            else . end
+          ]
+        )
+      elif .cap_id == "gcp_burn" then
+        .parts |= (
+          [
+            range(0; length) as $pi |
+            .[$pi] |
+            if ($lvl >= 2) and ($pi == 0) and (.r == "lbl") and (.t == "GCPΣ ") then
+              .t = "Σ "
             else . end
           ]
         )
@@ -718,6 +909,10 @@ JQ_FILTER="${JQ_DISP_LEN}${JQ_COL_HELPERS}"'
     if $prec == "int" or $tight then "\($v | round)"
     elif $prec == "1dp" then ($v | fmt1)
     else ($v | fmt2) end;
+  def fmt_tok($n):
+    if $n >= 1000000 then "\(($n / 1000000) | fmt1)M"
+    elif $n >= 1000 then "\(($n / 1000) | round)K"
+    else "\($n)" end;
 '"${JQ_STDIN_QUOTA}"'
   def bar6($pct):
     (($pct / 16.6667) | round) as $r |
@@ -893,12 +1088,14 @@ JQ_FILTER="${JQ_DISP_LEN}${JQ_COL_HELPERS}"'
   ($in.context_window | as_obj) as $in_cw |
   ($in_cw.used_percentage // null) as $ctx |
 '"${JQ_STDIN_QUOTA_VARS}"'
-  ($u.pro_5h_reset_at_epoch // null) as $u_rst5 |
-  ($u.pro_wk_reset_at_epoch // null) as $u_rstwk |
+  ($u.sub_5h_reset_at_epoch // $u.pro_5h_reset_at_epoch // null) as $u_rst5 |
+  ($u.sub_wk_reset_at_epoch // $u.pro_wk_reset_at_epoch // null) as $u_rstwk |
   ($u_rst5 != null and $u_rst5 > 0 and $now_ts >= ($u_rst5 + 60)) as $u_5h_exp |
   ($u_rstwk != null and $u_rstwk > 0 and $now_ts >= ($u_rstwk + 60)) as $u_wk_exp |
-  (if $u_5h_exp and ($u.pro_5h_pct != null) then 100.0 else ($u.pro_5h_pct // null) end) as $u_pro5 |
-  (if $u_wk_exp and ($u.pro_wk_pct != null) then 100.0 else ($u.pro_wk_pct // null) end) as $u_prowk |
+  ($u.sub_5h_pct // $u.pro_5h_pct // null) as $u_sub5_raw |
+  ($u.sub_wk_pct // $u.pro_wk_pct // null) as $u_subwk_raw |
+  (if $u_5h_exp and ($u_sub5_raw != null) then 100.0 else $u_sub5_raw end) as $u_pro5 |
+  (if $u_wk_exp and ($u_subwk_raw != null) then 100.0 else $u_subwk_raw end) as $u_prowk |
   (if $u_5h_exp then 0 else $u_rst5 end) as $u_rst5_eff |
   (if $in_prowk != null then $in_prowk else $u_prowk end) as $prowk |
   (if $in_pro5 != null then $in_pro5 else $u_pro5 end) as $pro5_raw |
@@ -926,12 +1123,12 @@ JQ_FILTER="${JQ_DISP_LEN}${JQ_COL_HELPERS}"'
    else $cla end) as $cla_min |
   (
     if $has_in_q or $u_5h_exp or $u_wk_exp then
-      if ($pro5 != null and $pro5 < 20) or ($prowk != null and $prowk < 20) then "WARN_PRO"
+      if ($pro5 != null and $pro5 < 20) or ($prowk != null and $prowk < 20) then "WARN_SUB"
       else "GREEN" end
-    elif ($pro5 != null and $pro5 < 20) or ($prowk != null and $prowk < 20) then "WARN_PRO"
-    else ($u.quota_gate // "") end
+    elif ($pro5 != null and $pro5 < 20) or ($prowk != null and $prowk < 20) then "WARN_SUB"
+    else (($u.quota_gate // "") | if . == "WARN_PRO" then "WARN_SUB" else . end) end
   ) as $gate |
-  ($u.pro_count // null) as $pc |
+  ($u.sub_count // $u.pro_count // null) as $pc |
   ($u.gcp_count // null) as $gc |
   ($u.tokens_1h // null) as $tok1h |
   (if $in_reset_ep != null then $in_reset_ep else $u_rst5_eff end) as $reset_ep |
@@ -945,10 +1142,14 @@ JQ_FILTER="${JQ_DISP_LEN}${JQ_COL_HELPERS}"'
   ($c.mailbox_unverified_count // 0) as $mu |
   (($c.mailbox | as_obj).stale // false) as $m_stale |
   ($c.mailbox_done_count // 0) as $md |
+  ($c.adc_ok) as $adc_ok |
   ($u.pty_fetched_epoch // (if $u_mt > 0 then $u_mt else 0 end)) as $pty_ep |
-  (if $has_in_q then 0 elif $pty_ep > 0 then ($now_ts - $pty_ep) else 999999 end) as $pty_age |
+  (if $is_gcp_mode then 0 elif $has_in_q then 0 elif $pty_ep > 0 then ($now_ts - $pty_ep) else 999999 end) as $pty_age |
   (if $c_mt > 0 then ($now_ts - $c_mt) else 999999 end) as $c_age |
-  (if ($clb == "NOT_CONFIGURED" or $clb == "") then $pty_age else ([ $pty_age, $c_age ] | max) end) as $max_age |
+  (if $is_gcp_mode then
+     (if ($clb == "NOT_CONFIGURED" or $clb == "") then 0 else $c_age end)
+   elif ($clb == "NOT_CONFIGURED" or $clb == "") then $pty_age
+   else ([ $pty_age, $c_age ] | max) end) as $max_age |
   ($c.colab_balance_cu // null) as $clb_cu |
   (if ($clb_cu | type) == "number" then ((($clb_cu * 10 | round) / 10) | tostring) else "" end) as $clb_cu_txt |
   ($c.gce_instances | if type == "array" then [ .[] | select(type == "object" and (((.status // "") | ascii_upcase) == "RUNNING" or ((.status // "") | ascii_upcase) == "STAGING")) ] | .[0] // null else null end) as $gce_first |
@@ -956,52 +1157,82 @@ JQ_FILTER="${JQ_DISP_LEN}${JQ_COL_HELPERS}"'
   (if $gce_ep != null and $now_ts >= $gce_ep then ($now_ts - $gce_ep) else null end) as $gce_up_s |
   (if $gce_up_s == null then "" elif $gce_up_s >= 3600 then "\(($gce_up_s / 3600) | floor)h\(((($gce_up_s % 3600) / 60) | floor) | tostring | if length == 1 then "0" + . else . end)m" else "\(($gce_up_s / 60) | floor)m" end) as $gce_up_txt |
   ($gce_first != null and ((($gce_first.provisioning_model // "") | ascii_upcase) == "SPOT")) as $gce_spot |
+  ($gcp_win_rpm) as $gcp_rpm_60 |
+  ($gcp_win_tpm) as $gcp_tpm_60 |
+  (fmt_tok($gcp_tpm_60)) as $gcp_tpm_txt |
+  ([($gc // 0), $gcp_win_cids, 1] | max) as $gcp_procs |
+  ($gcp_env_proj | if type == "string" and . != "" and . != "your-gcp-project" then . else "" end) as $gcp_env_proj_c |
+  (($cfg_cloud.gcp_quota_project // "") | if type == "string" and . != "" and . != "your-gcp-project" then . else "" end) as $cfg_quota_proj_c |
+  (($cfg_cloud.gcp_quota_project_name // "") | if type == "string" and . != "" then . else "" end) as $cfg_quota_name_c |
+  (($cfg_cloud.gcp_project // "") | if type == "string" and . != "" and . != "your-gcp-project" then . else "" end) as $gcp_cfg_proj_c |
+  ([$adc_quota_proj, (($u.channels | as_obj).quota_project // ""), ($c.adc_project_id // "")] | map(select(type == "string" and . != "" and . != "your-gcp-project")) | .[0] // "") as $adc_quota_proj_c |
+  ($gcp_env_proj_c != "" and (
+    ($cfg_quota_proj_c != "" and $gcp_env_proj_c != $cfg_quota_proj_c) or
+    ($cfg_quota_proj_c == "" and $adc_quota_proj_c != "" and $gcp_env_proj_c != $adc_quota_proj_c) or
+    ($cfg_quota_proj_c == "" and $adc_quota_proj_c == "" and $gcp_cfg_proj_c != "" and $gcp_env_proj_c != $gcp_cfg_proj_c)
+  )) as $gcp_proj_mismatch |
+  ([$gcp_env_proj_c, $cfg_quota_proj_c, $adc_quota_proj_c, $gcp_cfg_proj_c] | map(select(type == "string" and . != "" and . != "your-gcp-project")) | .[0] // "") as $gcp_proj |
   (
-    if $is_gcp_mode then
-      (
-        [ $tsteps[] | select(.type == "PLANNER_RESPONSE" and .ts != null and .ts >= ($now_ts - 60)) ] |
-        reduce .[] as $r (
-          {seen: {}, items: []};
-          if $r.idx != null then
-            ($r.idx | tostring) as $k |
-            if .seen[$k] != null then .items[.seen[$k]] = $r
-            else .seen[$k] = (.items | length) | .items += [$r] end
-          else .items += [$r] end
-        ) | .items
-      )
-    else [] end
-  ) as $gcp_win60 |
-  ($gcp_win60 | length) as $gcp_rpm_60 |
-  ([$gcp_win60[] | ((.inp // 0) + (.cr // 0) + (.out // 0))] | add // 0) as $gcp_tpm_60 |
-  (if $gcp_tpm_60 >= 1000000 then "\(($gcp_tpm_60 / 1000000) | fmt1)M" elif $gcp_tpm_60 >= 1000 then "\(($gcp_tpm_60 / 1000) | round)K" else "\($gcp_tpm_60)" end) as $gcp_tpm_txt |
-  ([$gcp_env_proj, ($cfg_cloud.gcp_project // ""), (($u.channels | as_obj).quota_project // "")] | map(select(type == "string" and . != "" and . != "your-gcp-project")) | .[0] // "") as $gcp_proj |
-  (if ($gcp_proj | length) > 14 then "\($gcp_proj[0:13])…" else $gcp_proj end) as $gcp_proj_short |
-  ($gcp_tpm_warn_env // ($cfg_cloud.gcp_tpm_warn | if type == "number" and . > 0 then . else null end) // 250000) as $eff_tpm_warn |
-  ($gcp_tpm_alert_env // ($cfg_cloud.gcp_tpm_alert | if type == "number" and . > 0 then . else null end) // 500000) as $eff_tpm_alert |
+    if $cfg_quota_name_c != "" then $cfg_quota_name_c
+    elif (($c.adc_project_name // "") != "") and ((($c.adc_project_id // "") == "") or ($c.adc_project_id == $gcp_proj)) then $c.adc_project_name
+    else $gcp_proj end
+  ) as $gcp_proj_disp |
+  (if ($gcp_proj_disp | length) > 14 then "\($gcp_proj_disp[0:13])…" else $gcp_proj_disp end) as $gcp_proj_short |
+  ($gcp_tpm_warn_env // ($cfg_cloud.gcp_tpm_warn | if type == "number" and . > 0 then . else null end) // 1000000) as $eff_tpm_warn |
+  ($gcp_tpm_alert_env // ($cfg_cloud.gcp_tpm_alert | if type == "number" and . > 0 then . else null end) // 2000000) as $eff_tpm_alert |
   ($gcp_rpm_warn_env // ($cfg_cloud.gcp_rpm_warn | if type == "number" and . > 0 then . else null end) // 12) as $eff_rpm_warn |
   ($gcp_rpm_alert_env // ($cfg_cloud.gcp_rpm_alert | if type == "number" and . > 0 then . else null end) // 20) as $eff_rpm_alert |
   (
-    if ($gcp_tpm_60 >= $eff_tpm_alert) or ($gcp_rpm_60 >= $eff_rpm_alert) then ["▲", "alert", true]
+    if $adc_ok == false then ["▲", "alert", true]
+    elif ($gcp_tpm_60 >= $eff_tpm_alert) or ($gcp_rpm_60 >= $eff_rpm_alert) then ["▲", "alert", true]
     elif ($gcp_tpm_60 >= $eff_tpm_warn) or ($gcp_rpm_60 >= $eff_rpm_warn) then ["▲", "warn", true]
+    elif ($gcp_tpm_60 == 0 and $gcp_rpm_60 == 0) then ["○", "base", false]
     else ["●", "base", false] end
   ) as $gcp_meta |
   {
     cap_id: "gcp",
     icon: $gcp_meta[0],
     parts: (
-      if $wide_rich and $gcp_proj_short != "" then
-        [{t: "GCP ", r: "lbl"}, {t: "\($gcp_proj_short) · ", r: "lbl"}, {t: "\($gcp_tpm_txt) TPM · \($gcp_rpm_60) RPM", r: (if $gcp_meta[2] then "acc" else "val" end)}]
-      elif $wide_rich then
-        [{t: "GCP ", r: "lbl"}, {t: "\($gcp_tpm_txt) TPM · \($gcp_rpm_60) RPM", r: (if $gcp_meta[2] then "acc" else "val" end)}]
+      if $adc_ok == false then
+        (if $narrow_4x2 then
+          [{t: "GCP ", r: "lbl"}, {t: "!ADC", r: "acc"}]
+         else
+          [{t: "GCP ", r: "lbl"}, {t: "!ADC · \($gcp_procs)p", r: "acc"}]
+         end)
+      elif ($gcp_tpm_60 == 0 and $gcp_rpm_60 == 0) then
+        (if $narrow_4x2 then
+          [{t: "GCP ", r: "lbl"}, {t: "Idle·\($gcp_procs)p", r: "val"}]
+         else
+          [{t: "GCP ", r: "lbl"}, {t: "Idle · \($gcp_procs)p", r: "val"}]
+         end)
       elif $narrow_4x2 then
-        [{t: "GCP ", r: "lbl"}, {t: "\($gcp_tpm_txt)·\($gcp_rpm_60)", r: (if $gcp_meta[2] then "acc" else "val" end)}]
+        [{t: "GCP ", r: "lbl"}, {t: "\($gcp_tpm_txt)·\($gcp_rpm_60)r", r: (if $gcp_meta[2] then "acc" else "val" end)}]
       else
-        [{t: "GCP ", r: "lbl"}, {t: "\($gcp_tpm_txt) · \($gcp_rpm_60)r", r: (if $gcp_meta[2] then "acc" else "val" end)}]
+        [{t: "GCP ", r: "lbl"}, {t: "\($gcp_tpm_txt)·\($gcp_rpm_60)r · \($gcp_procs)p", r: (if $gcp_meta[2] then "acc" else "val" end)}]
       end
     ),
     slot: $gcp_meta[1],
     tint: $gcp_meta[2]
   } as $gcp_pill |
+  ((($u.burn | as_obj).by_channel | as_obj).gcp | as_obj) as $gcp_ch |
+  ($gcp_ch.tokens_1h // 0) as $gcp_b1h |
+  ($gcp_ch.tokens_24h // 0) as $gcp_b24h |
+  "\(fmt_tok($gcp_b1h))/\(fmt_tok($gcp_b24h))" as $gcp_b_txt |
+  {
+    cap_id: "gcp_burn",
+    icon: (if $gcp_proj_mismatch then "▲" else "◆" end),
+    parts: (
+      if $gcp_proj_mismatch then
+        [{t: "!proj ", r: "acc"}, {t: $gcp_b_txt, r: "val"}]
+      elif $wide_rich and $gcp_proj_short != "" then
+        [{t: "\($gcp_proj_short) ", r: "lbl"}, {t: $gcp_b_txt, r: "val"}]
+      else
+        [{t: "GCPΣ ", r: "lbl"}, {t: $gcp_b_txt, r: "val"}]
+      end
+    ),
+    slot: (if $gcp_proj_mismatch then "warn" else "base" end),
+    tint: $gcp_proj_mismatch
+  } as $gcp_burn_pill |
 
 '
 
@@ -1039,28 +1270,31 @@ JQ_COMPACT='
     ) |
     (
       if $m_quota then
-        if $pro5 != null or $prowk != null or $cla5 != null or $cla != null then
+        if $is_gcp_mode then
+          (
+            if $adc_ok == false then
+              [{t: "GCP ", r: "lbl"}, {t: "!ADC", r: "acc"}]
+            elif ($gcp_tpm_60 == 0 and $gcp_rpm_60 == 0) then
+              [{t: "GCP ", r: "lbl"}, {t: "Idle·\($gcp_procs)p", r: "val"}]
+            else
+              [{t: "GCP ", r: "lbl"}, {t: "\($gcp_tpm_txt)·\($gcp_rpm_60)r·\($gcp_procs)p", r: (if $gcp_meta[2] then "acc" else "val" end)}]
+            end
+          ) as $p2_gcp |
+          . + [{cap_id: "gcp", icon: $gcp_meta[0], parts: $p2_gcp, slot: $gcp_meta[1], tint: $gcp_meta[2]}]
+        elif $pro5 != null or $prowk != null or $cla5 != null or $cla != null then
           (
             [{t: "Gem ", r: "lbl"}, {t: "\(if $pro5 != null then quota_str($pro5; $q_prec; $tight_quota) else "--" end)/\(if $prowk != null then quota_str($prowk; $q_prec; $tight_quota) else "--" end)%", r: "val"}] +
-            (if $gate == "WARN_PRO" then [{t: $L.warn_pro_c, r: "acc"}] else [] end) +
-            (if $is_gcp_mode then
-              [{t: "·", r: "lbl"}, {t: (if $gcp_meta[2] then "▲" else "GCP " end), r: (if $gcp_meta[2] then "acc" else "lbl" end)}, {t: "\($gcp_tpm_txt)·\($gcp_rpm_60)r", r: (if $gcp_meta[2] then "acc" else "val" end)}]
-             elif $cla_show then
+            (if $gate == "WARN_SUB" then [{t: $L.warn_sub_c, r: "acc"}] else [] end) +
+            (if $cla_show then
               [{t: "·", r: "lbl"}, {t: (if ($cla_min != null and $cla_min < 20) then "▲" else "Cla " end), r: (if ($cla_min != null and $cla_min < 20) then "acc" else "lbl" end)}, {t: $cla_val, r: "val"}]
              else [] end)
           ) as $p2_parts |
-          (if $is_gcp_mode then
-            (if $gate == "WARN_PRO" or ($pro5 != null and $pro5 < 20) or $gcp_meta[1] == "alert" then "alert"
-             elif ($pro5 != null and $pro5 < 40) or $gcp_meta[1] == "warn" then "warn"
-             else "base" end)
-           else
-            (if $gate == "WARN_PRO" or ($pro5 != null and $pro5 < 20) or ($cla_show and $cla_min != null and $cla_min < 20) then "alert"
-             elif ($pro5 != null and $pro5 < 40) or ($cla_show and $cla_min != null and $cla_min < 40) then "warn"
-             else "base" end)
-           end) as $q_slot |
+          (
+            if $gate == "WARN_SUB" or ($pro5 != null and $pro5 < 20) or ($cla_show and $cla_min != null and $cla_min < 20) then "alert"
+            elif ($pro5 != null and $pro5 < 40) or ($cla_show and $cla_min != null and $cla_min < 40) then "warn"
+            else "base" end
+          ) as $q_slot |
           . + [{cap_id: "gemini", icon: (if $ind == "ring" and $pro5 != null then ring($pro5) else "" end), parts: $p2_parts, slot: $q_slot, tint: ($q_slot != "base")}]
-        elif $is_gcp_mode then
-          . + [{cap_id: "gemini", icon: $gcp_meta[0], parts: [{t: $L.sync, r: "lbl"}, {t: "·GCP ", r: "lbl"}, {t: "\($gcp_tpm_txt)·\($gcp_rpm_60)r", r: (if $gcp_meta[2] then "acc" else "val" end)}], slot: (if $gcp_meta[2] then $gcp_meta[1] else "muted" end), tint: $gcp_meta[2]}]
         else
           . + [{cap_id: "gemini", icon: "○", parts: [{t: $L.sync, r: "lbl"}], slot: "muted", tint: false}]
         end
@@ -1184,7 +1418,9 @@ JQ_MAIN='
   else . end |
 
   if $m_quota then
-    if $pro5 != null or $prowk != null or $cla5 != null or $cla != null then
+    if $is_gcp_mode then
+      . + [$gcp_pill]
+    elif $pro5 != null or $prowk != null or $cla5 != null or $cla != null then
       ($use_adaptive_2row and ($eff_cols < 155) and ($q_prec != "int")) as $compact_gem_lbl |
       (
         if $compact_gem_lbl then
@@ -1222,9 +1458,7 @@ JQ_MAIN='
         slot: $g_slot,
         tint: ($g_slot != "base")
       }] |
-      (if $is_gcp_mode then
-        . + [$gcp_pill]
-       elif ($cla5 != null or $cla != null) then
+      (if ($cla5 != null or $cla != null) then
         (if ($narrow_4x2 and ($eff_cols < 50)) then "Cla " else "Claude " end) as $cla_lbl |
         (
           (if $compact_gem_lbl then
@@ -1239,9 +1473,9 @@ JQ_MAIN='
              else [{t: "Claude ", r: "lbl"}, {t: "5h:--", r: "val"}] end) +
             (if $cla != null then [{t: " · Wk:", r: "lbl"}, {t: "\(quota_str($cla; $q_prec; ($short_pct and $q_prec == "int")))%", r: "val"}] else [{t: " · Wk:--", r: "lbl"}] end)
            end) +
-          (if $gate == "WARN_PRO" then [{t: (if $compact_gem_lbl then $L.warn_pro_c elif $use_adaptive_2row then $L.warn_pro_2 else $L.warn_pro end), r: "acc"}] else [] end)
+          (if $gate == "WARN_SUB" then [{t: (if $compact_gem_lbl then $L.warn_sub_c elif $use_adaptive_2row then $L.warn_sub_2 else $L.warn_sub end), r: "acc"}] else [] end)
         ) as $c_parts |
-        (if $gate == "WARN_PRO" or ($cla_min != null and $cla_min < 20) then "alert"
+        (if $gate == "WARN_SUB" or ($cla_min != null and $cla_min < 20) then "alert"
          elif ($cla_min != null and $cla_min < 40) then "warn"
          else "base" end) as $c_slot |
         . + [{
@@ -1259,7 +1493,7 @@ JQ_MAIN='
         parts: [{t: $L.sync, r: "lbl"}],
         slot: "muted",
         tint: false
-      }] + (if $is_gcp_mode then [$gcp_pill] else [] end)
+      }]
     end
   else . end |
 
@@ -1421,6 +1655,10 @@ JQ_MAIN='
     end
   else . end |
 
+  if $is_gcp_mode and $m_quota then
+    . + [$gcp_burn_pill]
+  else . end |
+
   if $m_fresh and ($use_adaptive_2row | not) then
     (
       if $max_age >= 999999 then $L.nocache
@@ -1457,7 +1695,7 @@ JQ_TAIL=' |
     (
       [
         $row[] as $it |
-        ($cap_cols[$it.cap_id // ""] // "auto") as $cap_tok |
+        ($cap_cols[$it.cap_id // ""] // (if $it.cap_id == "gcp_burn" then $cap_cols.gcp else null end) // "auto") as $cap_tok |
         (if ($cap_tok != "auto") and ($cap_tok != "") then row_token_to_slot($cap_tok)
          elif $color_mode == "semantic" then $it.slot
          elif $row_slot != "" then $row_slot
@@ -1502,6 +1740,21 @@ else
 fi
 JQ_FILTER="${JQ_FILTER}${JQ_BODY}${JQ_TAIL}"
 unset JQ_COMPACT JQ_MAIN JQ_BODY JQ_TAIL
+
+if [ -f "$CACHE_DIR/agy_radar.alert" ]; then
+    if [ -n "$t_path" ] && [ -s "$t_path" ]; then
+        if [ "$t_sz" -gt 0 ] 2>/dev/null && [ "$t_sz" -le 32768 ] 2>/dev/null; then
+            "$JQ_BIN" "${jq_args[@]}" --rawfile raw_t_txt "$t_path" "$JQ_FILTER"
+        else
+            "$JQ_BIN" "${jq_args[@]}" --rawfile raw_t_txt <(tail -n 120 "$t_path" 2>/dev/null | tail -c 131072) "$JQ_FILTER"
+        fi
+    else
+        "$JQ_BIN" "${jq_args[@]}" --arg raw_t_txt "" "$JQ_FILTER"
+    fi
+    _radar_msg=$(head -n 1 "$CACHE_DIR/agy_radar.alert" 2>/dev/null || true)
+    [ -n "$_radar_msg" ] && printf '\n\033[1;31m[AGY RADAR]\033[0m %s\n' "$_radar_msg"
+    exit 0
+fi
 
 if [ -n "$t_path" ] && [ -s "$t_path" ]; then
     if [ "$t_sz" -gt 0 ] 2>/dev/null && [ "$t_sz" -le 32768 ] 2>/dev/null; then

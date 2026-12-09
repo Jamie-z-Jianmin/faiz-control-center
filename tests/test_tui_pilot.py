@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -37,7 +39,7 @@ def _build_demo_store(cache_dir: Path) -> StateStore:
             ModelBucketQuota("GEMINI MODELS", ("Gemini 4 Hydrogen",), 90.73, "Refreshes in 165h 24m", 69.09, "Refreshes in 2h 24m"),
             ModelBucketQuota("CLAUDE AND GPT MODELS", ("Claude Opus 5.5",), 100.0, "Quota available", 100.0, "Quota available"),
         ),
-        channels=ProcessChannelInfo(pro_count=2, gcp_count=0),
+        channels=ProcessChannelInfo(sub_count=2, gcp_count=0),
         burn=TokenBurnStats(tokens_1h=12500, tokens_24h=85000, cache_hit_rate=0.78, active_sessions=2),
         quota_gate="GREEN",
         source="pty",
@@ -231,7 +233,7 @@ class TestTuiPilot(unittest.IsolatedAsyncioTestCase):
                             "failed_count": 2,
                             "tasks": [{"name": "stage_b11_next.tts.json", "queue": "tasks"}],
                             "failed_items": [
-                                {"name": "stage_b10_voxcpm2.tts.json", "queue": "failed", "log_tail": "CUDA OOM"},
+                                {"name": "stage_b10_demo.tts.json", "queue": "failed", "log_tail": "CUDA OOM"},
                                 {"name": "stage_b9_failed.tts.json", "queue": "failed", "log_tail": "Exit 1"},
                             ],
                             "done_items": [],
@@ -265,7 +267,7 @@ class TestTuiPilot(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("Waiting", q_txt)
                 self.assertIn("Drive 403 RATE_LIMIT", c_txt)
                 self.assertIn("cooldown", c_txt)
-                self.assertIn("stage_b10_voxcpm2.tts.json", m_txt)
+                self.assertIn("stage_b10_demo.tts.json", m_txt)
                 self.assertIn("stage_b9_failed.tts.json", m_txt)
                 self.assertIn("stage_b11_next.tts.json", m_txt)
 
@@ -296,7 +298,7 @@ class TestTuiPilot(unittest.IsolatedAsyncioTestCase):
                         ModelBucketQuota("GEMINI MODELS", ("Gemini 4 Hydrogen",), 90.73, "Refreshes in 165h 24m", 69.09, "Refreshes in 2h 24m"),
                         ModelBucketQuota("CLAUDE AND GPT MODELS", ("Claude Opus 5.5",), 88.25, "Refreshes in 120h 0m", 70.5, "Refreshes in 3h 10m"),
                     ),
-                    channels=ProcessChannelInfo(pro_count=1, gcp_count=0),
+                    channels=ProcessChannelInfo(sub_count=1, gcp_count=0),
                     burn=TokenBurnStats(tokens_1h=1000, tokens_24h=5000, cache_hit_rate=0.8, active_sessions=1),
                     quota_gate="GREEN",
                     source="pty",
@@ -315,44 +317,100 @@ class TestTuiPilot(unittest.IsolatedAsyncioTestCase):
 
     async def test_statusline_config_app_preview_scenario_and_width_cycling(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            cfg_path = Path(tmp) / "statusline_config.json"
-            disabled_flag = Path(tmp) / "dash_disabled"
-            app = StatuslineConfigApp(config_path=cfg_path, disabled_flag_path=disabled_flag)
-            async with app.run_test(size=(120, 40)) as pilot:
-                await pilot.pause()
-                # Initial live@91c
-                self.assertIn("91c · Live", str(app.query_one("#preview-box").render()))
+            root = Path(tmp)
+            fake_home = root / "home"
+            cache_dir = fake_home / ".agents" / "cache"
+            cache_dir.mkdir(parents=True)
+            now = time.time()
+            (cache_dir / "usage_snapshot.json").write_text(
+                json.dumps({
+                    "sub_5h_pct": 85.4,
+                    "sub_wk_pct": 38.0,
+                    "claude_5h_pct": 100.0,
+                    "claude_wk_pct": 50.0,
+                    "quota_gate": "GREEN",
+                    "tokens_1h": 640000,
+                    "pty_fetched_epoch": int(now),
+                }),
+                encoding="utf-8",
+            )
+            (cache_dir / "cloud_snapshot.json").write_text(
+                json.dumps({
+                    "colab_state": "ONLINE",
+                    "idle_remaining_seconds": 2400,
+                    "mailbox_tasks_count": 1,
+                    "mailbox_failed_count": 0,
+                }),
+                encoding="utf-8",
+            )
+            t_file = root / "live_preview.jsonl"
+            t_s = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 6))
+            t_e = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 2))
+            t_file.write_text(
+                "\n".join([
+                    json.dumps({
+                        "step_index": 1,
+                        "type": "PLANNER_RESPONSE",
+                        "status": "DONE",
+                        "created_at": t_s,
+                        "input_tokens": 2000,
+                        "cache_read_tokens": 48000,
+                        "output_tokens": 450,
+                    }),
+                    json.dumps({"step_index": 2, "type": "GENERIC", "status": "DONE", "created_at": t_e}),
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            cfg_path = root / "statusline_config.json"
+            disabled_flag = root / "dash_disabled"
+            with mock.patch.dict(
+                os.environ,
+                {"HOME": str(fake_home), "FAIZ_TRANSCRIPT_PATH": str(t_file)},
+            ):
+                app = StatuslineConfigApp(config_path=cfg_path, disabled_flag_path=disabled_flag)
+                async with app.run_test(size=(120, 40)) as pilot:
+                    await pilot.pause()
+                    # Initial live@91c
+                    self.assertIn("91c · Live", str(app.query_one("#preview-box").render()))
 
-                # Cycle width: auto -> 58 (triggers 4x2 outline '[')
-                await pilot.press("w")
-                await pilot.pause()
-                self.assertEqual(app.preview_width, 58)
-                p58 = str(app.query_one("#preview-box").render())
-                self.assertIn("58c · Live", p58)
-                self.assertIn("[", p58)
+                    # Cycle width: auto -> 58 (triggers 4x2 outline '[')
+                    await pilot.press("w")
+                    await pilot.pause()
+                    self.assertEqual(app.preview_width, 58)
+                    p58 = str(app.query_one("#preview-box").render())
+                    self.assertIn("58c · Live", p58)
+                    self.assertIn("[", p58)
 
-                # Cycle scenario: live -> normal -> limits (shows cold + WARN_PRO) -> new_session (shows Cache --)
-                await pilot.press("p")
-                await pilot.pause()
-                self.assertEqual(app.preview_scenario, "normal")
+                    # Cycle scenario: live -> normal -> limits (shows cold + WARN_SUB) -> gcp -> new_session (shows Cache --)
+                    await pilot.press("p")
+                    await pilot.pause()
+                    self.assertEqual(app.preview_scenario, "normal")
 
-                await pilot.press("w")  # width -> 91
-                await pilot.press("p")  # scenario -> limits
-                await pilot.pause()
-                self.assertEqual(app.preview_scenario, "limits")
-                p_lim = str(app.query_one("#preview-box").render())
-                self.assertIn("91c · Limits", p_lim)
-                self.assertIn("cold", p_lim)
+                    await pilot.press("w")  # width -> 91
+                    await pilot.press("p")  # scenario -> limits
+                    await pilot.pause()
+                    self.assertEqual(app.preview_scenario, "limits")
+                    p_lim = str(app.query_one("#preview-box").render())
+                    self.assertIn("91c · Limits", p_lim)
+                    self.assertIn("cold", p_lim)
 
-                await pilot.press("p")  # scenario -> new_session
-                await pilot.pause()
-                p_new = str(app.query_one("#preview-box").render())
-                self.assertIn("91c · New", p_new)
-                self.assertIn("Cache --", p_new)
+                    await pilot.press("p")  # scenario -> gcp
+                    await pilot.pause()
+                    self.assertEqual(app.preview_scenario, "gcp")
+                    p_gcp = str(app.query_one("#preview-box").render())
+                    self.assertIn("91c · GCP", p_gcp)
+                    self.assertIn("GCP", p_gcp)
+                    self.assertNotIn("Claude", p_gcp)
 
-                # Saving config must NOT persist view-only preview_scenario / preview_width
-                await pilot.press("s")
-                await pilot.pause()
+                    await pilot.press("p")  # scenario -> new_session
+                    await pilot.pause()
+                    p_new = str(app.query_one("#preview-box").render())
+                    self.assertIn("91c · New", p_new)
+                    self.assertIn("Cache --", p_new)
+
+                    # Saving config must NOT persist view-only preview_scenario / preview_width
+                    await pilot.press("s")
+                    await pilot.pause()
                 saved = load_statusline_config(cfg_path)
                 self.assertNotIn("preview_scenario", saved)
                 self.assertNotIn("preview_width", saved)

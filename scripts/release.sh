@@ -89,17 +89,19 @@ PY_BIN="$(_pick_python)"
 echo "[release] Using Python: $PY_BIN"
 
 echo "[release] 1/4 Privacy & personal-path scan..."
-PRIVACY_RE="($HOME|/Users/[A-Za-z0-9._-]+/|/home/[A-Za-z0-9._-]+/|-----BEGIN (RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----|ghp_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{35})"
-if grep -rnI --exclude-dir=__pycache__ --exclude-dir=.git --exclude-dir=.venv --exclude-dir=venv --exclude-dir=build --exclude-dir=dist --exclude-dir='*.egg-info' --exclude=".release-privacy-patterns" -E "$PRIVACY_RE" . ; then
+PRIVACY_RE="($HOME|/Users/[A-Za-z0-9._-]+/|/home/[A-Za-z0-9._-]+/|-----BEGIN (RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----|ghp_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{35}|ya29\.[A-Za-z0-9._-]{25,}|1//[A-Za-z0-9_-]{20,}|GOCSPX-[A-Za-z0-9_-]{12,}|[A-Za-z0-9-]+@[A-Za-z0-9-]+\.iam\.gserviceaccount\.com|gen-lang-client-[0-9]{6,}|projects/[0-9]{10,13})"
+if grep -rnI --exclude-dir=__pycache__ --exclude-dir=.git --exclude-dir=.venv --exclude-dir=venv --exclude-dir=build --exclude-dir=dist --exclude-dir='*.egg-info' --exclude='.release-privacy-patterns*' -E "$PRIVACY_RE" . ; then
     echo "[release] ERROR: Sensitive or machine-specific pattern detected above!" >&2
     exit 1
 fi
-if [ -f .release-privacy-patterns ]; then
-    if grep -rnI --exclude-dir=__pycache__ --exclude-dir=.git --exclude-dir=.venv --exclude-dir=venv --exclude-dir=build --exclude-dir=dist --exclude-dir='*.egg-info' --exclude=".release-privacy-patterns" -i -f .release-privacy-patterns . ; then
-        echo "[release] ERROR: Local privacy pattern matched above!" >&2
-        exit 1
+for pf in ".release-privacy-patterns" ".release-privacy-patterns.local" "${XDG_CONFIG_HOME:-$HOME/.config}/faiz-dash/privacy-patterns"; do
+    if [ -f "$pf" ]; then
+        if grep -rnI --exclude-dir=__pycache__ --exclude-dir=.git --exclude-dir=.venv --exclude-dir=venv --exclude-dir=build --exclude-dir=dist --exclude-dir='*.egg-info' --exclude='.release-privacy-patterns*' -i -f "$pf" . ; then
+            echo "[release] ERROR: Local privacy pattern ($pf) matched above!" >&2
+            exit 1
+        fi
     fi
-fi
+done
 
 echo "[release] 2/4 Shell syntax checks..."
 bash -n install.sh docs/site/install.sh scripts/statusline.sh scripts/release.sh bin/faiz-dash bin/_faiz_dash_hook.sh

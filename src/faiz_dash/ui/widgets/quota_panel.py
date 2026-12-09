@@ -91,7 +91,7 @@ def _find_bucket(buckets: tuple[ModelBucketQuota, ...], keyword: str) -> Optiona
 
 
 class QuotaPanel(Static):
-    """Displays `/usage` buckets, Pro vs GCP channels, and transcript burn-rate."""
+    """Displays `/usage` buckets, Sub vs GCP channels, and transcript burn-rate."""
 
     can_focus = True
 
@@ -99,7 +99,13 @@ class QuotaPanel(Static):
         super().__init__("Loading quota...", id="panel-quota", classes="dash-panel", **kwargs)
         self.border_title = "1 Quota & Burn"
 
-    def update_snapshot(self, snap: Optional[QuotaSnapshot]) -> None:
+    def update_snapshot(
+        self,
+        snap: Optional[QuotaSnapshot],
+        *,
+        adc_ok: Optional[bool] = None,
+        adc_error: Optional[str] = None,
+    ) -> None:
         if snap is None:
             self.update("[dim]Waiting for /usage & transcript burn...[/dim]")
             return
@@ -107,17 +113,26 @@ class QuotaPanel(Static):
         gem = _find_bucket(snap.buckets, "GEMINI MODELS")
         cla = _find_bucket(snap.buckets, "CLAUDE")
 
-        pro_5h = gem.five_hour_pct if gem else None
-        pro_5h_ref = _short_refresh(gem.five_hour_refresh) if gem else ""
-        pro_wk = gem.weekly_pct if gem else None
+        sub_5h = gem.five_hour_pct if gem else None
+        sub_5h_ref = _short_refresh(gem.five_hour_refresh) if gem else ""
+        sub_wk = gem.weekly_pct if gem else None
         cla_5h = cla.five_hour_pct if cla else None
         cla_wk = cla.weekly_pct if cla else None
         cla_ref = _short_refresh(cla.weekly_refresh) if cla else ""
 
+        sub_gate = "WARN_SUB" if snap.quota_gate == "WARN_PRO" else snap.quota_gate
         gate_color = {
             "GREEN": "green",
-            "WARN_PRO": "bold red",
-        }.get(snap.quota_gate, "cyan")
+            "WARN_SUB": "bold red",
+        }.get(sub_gate, "cyan")
+
+        eff_gcp_gate = "ALERT_ADC" if adc_ok is False else (snap.gcp_gate or "GREEN")
+        gcp_gate_color = {
+            "GREEN": "green",
+            "WARN_RATE": "yellow",
+            "ALERT_RATE": "bold red",
+            "ALERT_ADC": "bold red",
+        }.get(eff_gcp_gate, "cyan")
 
         line2 = (
             f"Claude {_mini_bar(cla_wk)} {_pct_text(cla_wk)}"
@@ -126,47 +141,79 @@ class QuotaPanel(Static):
         )
 
         lines = [
-            f"Pro 5h {_mini_bar(pro_5h)} {_pct_text(pro_5h)}"
-            + (f" [dim]{escape(pro_5h_ref)}[/dim]" if pro_5h_ref else "")
-            + f" | Wk {_pct_text(pro_wk)}",
+            f"Sub 5h {_mini_bar(sub_5h)} {_pct_text(sub_5h)}"
+            + (f" [dim]{escape(sub_5h_ref)}[/dim]" if sub_5h_ref else "")
+            + f" | Wk {_pct_text(sub_wk)}",
             line2,
         ]
         if gem is not None:
             p5 = compute_quota_pace(
-                pro_5h,
+                sub_5h,
                 remaining_reset_seconds(gem.five_hour_refresh, snap.pty_fetched_epoch),
                 WINDOW_5H_SECONDS,
             )
             pwk = compute_quota_pace(
-                pro_wk,
+                sub_wk,
                 remaining_reset_seconds(gem.weekly_refresh, snap.pty_fetched_epoch),
                 WINDOW_WEEKLY_SECONDS,
             )
             pace_parts = [p for p in (_pace_markup("5h", p5), _pace_markup("Wk", pwk)) if p]
             if pace_parts:
                 lines.append("Pace: " + " | ".join(pace_parts))
-        lines.extend(
-            [
-                f"Chan: Pro:[bold]{snap.channels.pro_count}[/bold] GCP:[bold]{snap.channels.gcp_count}[/bold]"
-                f" | Gate:[{gate_color}]{escape(snap.quota_gate)}[/{gate_color}]",
+        lines.append(
+            f"Chan: Sub:[bold]{snap.channels.sub_count}[/bold] GCP:[bold]{snap.channels.gcp_count}[/bold]"
+            f" | Sub:[{gate_color}]{escape(sub_gate)}[/{gate_color}]"
+            f" | GCP:[{gcp_gate_color}]{escape(eff_gcp_gate)}[/{gcp_gate_color}]"
+        )
+        by_ch = snap.burn.by_channel or {}
+        if by_ch:
+            sub_ch = by_ch.get("sub")
+            gcp_ch = by_ch.get("gcp")
+            leg_ch = by_ch.get("legacy")
+            s_1h = _fmt_tokens(sub_ch.tokens_1h) if sub_ch else "0"
+            s_24 = _fmt_tokens(sub_ch.tokens_24h) if sub_ch else "0"
+            g_1h = _fmt_tokens(gcp_ch.tokens_1h) if gcp_ch else "0"
+            g_24 = _fmt_tokens(gcp_ch.tokens_24h) if gcp_ch else "0"
+            leg_part = (
+                f" | Leg [dim]{_fmt_tokens(leg_ch.tokens_24h)}[/dim]"
+                if (leg_ch is not None and leg_ch.tokens_24h > 0)
+                else ""
+            )
+            lines.append(
+                f"Burn: Sub [cyan]{s_1h}/{s_24}[/cyan] | GCP [cyan]{g_1h}/{g_24}[/cyan]{leg_part}"
+                f" | Cache [bold]{snap.burn.cache_hit_rate * 100:.0f}%[/bold]"
+            )
+            if snap.burn.gcp_tpm_60 > 0 or snap.burn.gcp_rpm_60 > 0 or snap.channels.gcp_count > 0:
+                lines.append(
+                    f"GCP Live(60s): [cyan]{_fmt_tokens(snap.burn.gcp_tpm_60)} TPM[/cyan]"
+                    f" · [cyan]{snap.burn.gcp_rpm_60}r[/cyan]"
+                    f" | Act:{snap.burn.active_sessions}"
+                )
+        else:
+            lines.append(
                 f"Global Burn: 1h [cyan]{_fmt_tokens(snap.burn.tokens_1h)}[/cyan]"
                 f" | 24h [cyan]{_fmt_tokens(snap.burn.tokens_24h)}[/cyan]"
-                f" | Cache [bold]{snap.burn.cache_hit_rate * 100:.0f}%[/bold]",
-            ]
-        )
+                f" | Cache [bold]{snap.burn.cache_hit_rate * 100:.0f}%[/bold]"
+            )
 
         top_models = ", ".join(
             f"{escape(m.replace('gemini-', 'g'))}:{_fmt_tokens(t)}"
             for m, t in list(snap.burn.by_model_24h.items())[:2]
         )
-        acct_str = escape(snap.account) if snap.account else snap.channels.active_auth_method or "pro"
-        lines.append(
-            f"Act:{snap.burn.active_sessions} | {top_models or acct_str}"
-        )
-        if snap.error:
+        acct_str = escape(snap.account) if snap.account else snap.channels.active_auth_method or "sub"
+        if not by_ch or (snap.burn.gcp_tpm_60 == 0 and snap.burn.gcp_rpm_60 == 0 and snap.channels.gcp_count == 0):
+            lines.append(f"Act:{snap.burn.active_sessions} | {top_models or acct_str}")
+        elif top_models:
+            lines.append(f"Models: {top_models}")
+
+        if adc_ok is False:
+            err_detail = summarize_probe_error(adc_error or "ADC credentials expired")
+            lines.append(f"[bold red]! ADC: {escape(err_detail)}[/bold red]")
+        elif snap.error:
             lines.append(f"[yellow]! {escape(summarize_probe_error(snap.error))}[/yellow]")
         elif snap.channels.quota_project:
-            lines.append(f"[dim]ADC:{escape(snap.channels.quota_project[:24])} ({snap.source})[/dim]")
+            adc_tag = " [green]OK[/green]" if adc_ok is True else ""
+            lines.append(f"[dim]ADC:{escape(snap.channels.quota_project[:24])}[/dim]{adc_tag} [dim]({snap.source})[/dim]")
         else:
             lines.append(f"[dim]{acct_str} ({snap.source})[/dim]")
 

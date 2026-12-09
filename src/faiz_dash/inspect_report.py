@@ -191,6 +191,28 @@ def read_telemetry_summary(
     return _read_telemetry_sqlite_readonly(db_path)
 
 
+def read_agy_radar_state(cache_dir: Path) -> Optional[dict[str, Any]]:
+    state_path = cache_dir / "agy_radar_state.json"
+    alert_path = cache_dir / "agy_radar.alert"
+    if not state_path.exists():
+        return None
+    try:
+        data = json.loads(state_path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return None
+        return sanitize_for_json(
+            {
+                "version": str(data.get("version") or ""),
+                "alert_active": alert_path.exists(),
+                "tier_a_alerts": list(data.get("tier_a_alerts") or []),
+                "tier_b_deltas": dict(data.get("tier_b_deltas") or {}),
+                "scanned_at_iso": str(data.get("scanned_at_iso") or ""),
+            }
+        )
+    except Exception:
+        return None
+
+
 def collect_inspect_payload(
     store: Optional[StateStore] = None,
     *,
@@ -248,6 +270,7 @@ def collect_inspect_payload(
             telemetry_db=telemetry_db,
             script_path=telemetry_script,
         ),
+        "agy_radar": read_agy_radar_state(active_store.cache_dir),
     }
 
 
@@ -276,7 +299,11 @@ def _format_pace_cell(five_h_pace: Optional[dict[str, Any]], wk_pace: Optional[d
     return " / ".join(parts) if parts else "--"
 
 
-def _render_quota_section(quota: Optional[dict[str, Any]], usage_age: Optional[int]) -> list[str]:
+def _render_quota_section(
+    quota: Optional[dict[str, Any]],
+    usage_age: Optional[int],
+    cloud: Optional[dict[str, Any]] = None,
+) -> list[str]:
     age_txt = _format_duration(usage_age) if usage_age is not None else "missing"
     if not quota:
         return [
@@ -284,18 +311,36 @@ def _render_quota_section(quota: Optional[dict[str, Any]], usage_age: Optional[i
             f"- No cached `/usage` snapshot found (age: `{age_txt}`). Run `faiz-dash inspect --live` to probe.",
         ]
 
-    gate = quota.get("quota_gate", "UNKNOWN")
+    raw_gate = str(quota.get("quota_gate") or "UNKNOWN")
+    gate = "WARN_SUB" if raw_gate == "WARN_PRO" else raw_gate
+    gcp_gate = str(quota.get("gcp_gate") or "GREEN")
     ch = quota.get("channels") or {}
-    pro_cnt = int(ch.get("pro_count") or 0)
+    sub_cnt = int(ch.get("sub_count") if ch.get("sub_count") is not None else (ch.get("pro_count") or 0))
     gcp_cnt = int(ch.get("gcp_count") or 0)
     auth_mode = ch.get("active_auth_method") or "--"
+    quota_proj = ch.get("quota_project") or ""
     acct = quota.get("account") or "--"
     src = quota.get("source") or "cache"
     stale_tag = " | stale" if quota.get("stale") else ""
 
+    adc_ok = cloud.get("adc_ok") if isinstance(cloud, dict) else None
+    adc_err = cloud.get("adc_error") if isinstance(cloud, dict) else None
+    adc_proj_id = (cloud.get("adc_project_id") or "") if isinstance(cloud, dict) else ""
+    adc_proj_name = (cloud.get("adc_project_name") or "") if isinstance(cloud, dict) else ""
+    eff_proj = adc_proj_id or quota_proj
+    eff_proj_disp = f"{eff_proj} ({adc_proj_name})" if eff_proj and adc_proj_name else eff_proj
+    if adc_ok is False and gcp_gate == "GREEN":
+        gcp_gate = "ALERT_ADC"
+
     lines = [
-        f"### 1. Quota & Burn (`{gate}` | age `{age_txt}` | source `{src}{stale_tag}`)",
-        f"- Account: `{acct}` | Channels: `Pro={pro_cnt}`, `GCP={gcp_cnt}` (`{auth_mode}`)",
+        f"### 1. Quota & Burn (`Sub:{gate}` | `GCP:{gcp_gate}` | age `{age_txt}` | source `{src}{stale_tag}`)",
+        f"- Account: `{acct}` | Channels: `Sub={sub_cnt}`, `GCP={gcp_cnt}` (`{auth_mode}`)"
+        + (f" | Project: `{eff_proj_disp}`" if eff_proj_disp else "")
+        + (
+            " | ADC: `OK`"
+            if adc_ok is True
+            else (f" | ADC: `INVALID` ({summarize_probe_error(str(adc_err or ''))})" if adc_ok is False else "")
+        ),
     ]
     buckets = quota.get("buckets") or []
     if buckets:
@@ -318,7 +363,46 @@ def _render_quota_section(quota: Optional[dict[str, Any]], usage_age: Optional[i
     t1h = _format_tokens(int(burn.get("tokens_1h") or 0))
     t24h = _format_tokens(int(burn.get("tokens_24h") or 0))
     hit = float(burn.get("cache_hit_rate") or 0.0) * 100.0
-    lines.append(f"- Global Burn (top 10): `1h {t1h}` | `24h {t24h}` | Prompt Cache Hit `{hit:.1f}%`")
+    gcp_tpm = _format_tokens(int(burn.get("gcp_tpm_60") or 0))
+    gcp_rpm = int(burn.get("gcp_rpm_60") or 0)
+    gcp_cids = int(burn.get("gcp_active_cids") or 0)
+    lines.append(f"- Global Burn (24h window): `1h {t1h}` | `24h {t24h}` | Prompt Cache Hit `{hit:.1f}%`")
+    lines.append(f"- GCP Live (60s): `{gcp_tpm} TPM` | `{gcp_rpm} RPM` | Active Sessions: `{gcp_cids}`")
+
+    by_channel = burn.get("by_channel") or {}
+    if isinstance(by_channel, dict) and by_channel:
+        rows: list[str] = []
+        for ch_key, label in (("sub", "Sub"), ("gcp", "GCP"), ("legacy", "Legacy")):
+            c_info = by_channel.get(ch_key)
+            if not isinstance(c_info, dict):
+                continue
+            c1h = int(c_info.get("tokens_1h") or 0)
+            c24h = int(c_info.get("tokens_24h") or 0)
+            c_act = int(c_info.get("active_sessions") or 0)
+            if ch_key == "legacy" and c1h == 0 and c24h == 0 and c_act == 0:
+                continue
+            c_hit = float(c_info.get("cache_hit_rate") or 0.0) * 100.0
+            c_mods = c_info.get("by_model_24h") or {}
+            if isinstance(c_mods, dict) and c_mods:
+                m_str = ", ".join(
+                    f"`{name}` {_format_tokens(int(val))}"
+                    for name, val in sorted(c_mods.items(), key=lambda kv: int(kv[1]), reverse=True)[:2]
+                )
+            else:
+                m_str = "--"
+            rows.append(
+                f"| {label} | {_format_tokens(c1h)} | {_format_tokens(c24h)} | {c_hit:.1f}% | {c_act} | {m_str} |"
+            )
+        if rows:
+            lines.extend(
+                [
+                    "",
+                    "| Channel | 1h Burn | 24h Burn | Cache Hit | Sessions | Top Models |",
+                    "| :--- | :---: | :---: | :---: | :---: | :--- |",
+                    *rows,
+                ]
+            )
+
     by_model = burn.get("by_model_24h") or {}
     if isinstance(by_model, dict) and by_model:
         ranked = sorted(by_model.items(), key=lambda kv: int(kv[1]), reverse=True)[:4]
@@ -453,29 +537,43 @@ def _render_mailbox_section(mailbox: Optional[dict[str, Any]]) -> list[str]:
     return lines
 
 
-def _render_telemetry_section(telemetry: Optional[dict[str, Any]]) -> list[str]:
+def _render_telemetry_section(
+    telemetry: Optional[dict[str, Any]],
+    agy_radar: Optional[dict[str, Any]] = None,
+) -> list[str]:
     if not telemetry:
-        return [
-            "### 4. APM Telemetry (`telemetry.db`)",
-            "- Unavailable (no telemetry database found).",
+        lines = [
+            "### 4. APM Telemetry",
+            "- Unavailable (no telemetry data found).",
         ]
-    total = int(telemetry.get("total_tasks") or 0)
-    comp = int(telemetry.get("completed_tasks") or 0)
-    fail = int(telemetry.get("failed_tasks") or 0)
-    rate = float(telemetry.get("success_rate_percent") or 0.0)
-    avg_s = float(telemetry.get("avg_duration_sec") or 0.0)
-    avg_t = float(telemetry.get("avg_turns_per_task") or 0.0)
-    tools_total = int(telemetry.get("total_tools_called") or 0)
-    t1 = int(telemetry.get("t1_interceptions_count") or 0)
-    lines = [
-        "### 4. APM Telemetry (`telemetry.db`)",
-        f"- Tasks: `{total}` (`{comp}` completed / `{fail}` failed | `{rate:.1f}%` success)",
-        f"- Avg: `{avg_s:.2f}s` / `{avg_t:.1f}` turns | Tool Calls: `{tools_total}` | T1 Guards: `{t1}`",
-    ]
-    top_tools = telemetry.get("top_tools") or []
-    if top_tools:
-        top_str = ", ".join(f"`{t.get('tool', '?')}` ({t.get('calls', 0)})" for t in top_tools[:3])
-        lines.append(f"- Top Tools: {top_str}")
+    else:
+        total = int(telemetry.get("total_tasks") or 0)
+        comp = int(telemetry.get("completed_tasks") or 0)
+        fail = int(telemetry.get("failed_tasks") or 0)
+        rate = float(telemetry.get("success_rate_percent") or 0.0)
+        avg_s = float(telemetry.get("avg_duration_sec") or 0.0)
+        avg_t = float(telemetry.get("avg_turns_per_task") or 0.0)
+        tools_total = int(telemetry.get("total_tools_called") or 0)
+        t1 = int(telemetry.get("t1_interceptions_count") or 0)
+        source_label = "JSONL V4" if telemetry.get("storage_engine") == "jsonl_v4" else "telemetry.db"
+        lines = [
+            f"### 4. APM Telemetry (`{source_label}`)",
+            f"- Tasks: `{total}` (`{comp}` completed / `{fail}` failed | `{rate:.1f}%` success)",
+            f"- Avg: `{avg_s:.2f}s` / `{avg_t:.1f}` turns | Tool Calls: `{tools_total}` | T1 Guards: `{t1}`",
+        ]
+        top_tools = telemetry.get("top_tools") or []
+        if top_tools:
+            top_str = ", ".join(f"`{t.get('tool', '?')}` ({t.get('calls', 0)})" for t in top_tools[:3])
+            lines.append(f"- Top Tools: {top_str}")
+    if isinstance(agy_radar, dict) and agy_radar.get("version"):
+        ver = agy_radar["version"]
+        alerts = agy_radar.get("tier_a_alerts") or []
+        deltas = agy_radar.get("tier_b_deltas") or {}
+        delta_count = sum(len(v) for v in deltas.values() if isinstance(v, list))
+        tier_a_str = f"ALERT ({alerts[0]})" if agy_radar.get("alert_active") and alerts else "OK"
+        lines.append(
+            f"- AGY Radar: `v{ver}` | Tier-A: `{tier_a_str}` | Tier-B: `{delta_count}` deltas (`~/.agents/cache/agy_radar_diff.md`)"
+        )
     return lines
 
 
@@ -485,7 +583,7 @@ def render_inspect_markdown(payload: dict[str, Any]) -> str:
     sections = [
         "## Faiz Control Center Diagnostic",
         "",
-        *_render_quota_section(payload.get("quota"), ages.get("usage")),
+        *_render_quota_section(payload.get("quota"), ages.get("usage"), cloud=payload.get("cloud")),
         "",
         *_render_cloud_section(
             payload.get("cloud"),
@@ -496,7 +594,7 @@ def render_inspect_markdown(payload: dict[str, Any]) -> str:
         "",
         *_render_mailbox_section(payload.get("mailbox")),
         "",
-        *_render_telemetry_section(payload.get("telemetry")),
+        *_render_telemetry_section(payload.get("telemetry"), payload.get("agy_radar")),
     ]
     return "\n".join(sections)
 

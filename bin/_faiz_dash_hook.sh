@@ -58,6 +58,12 @@ _faiz_dash_spawn_if_needed() {
 }
 
 _maybe_launch_faiz_dash() {
+    local _faiz_local_hook="${XDG_CONFIG_HOME:-$HOME/.config}/faiz-dash/local_hook.sh"
+    if [ -r "$_faiz_local_hook" ]; then
+        # shellcheck source=/dev/null
+        . "$_faiz_local_hook"
+        command -v _faiz_dash_local_pre_launch >/dev/null 2>&1 && _faiz_dash_local_pre_launch "$@"
+    fi
     [ "${FAIZ_NO_DASH:-0}" = "1" ] && return 0
     [ -t 0 ] && [ -t 1 ] || return 0
 

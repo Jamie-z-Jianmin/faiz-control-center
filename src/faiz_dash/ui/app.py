@@ -157,8 +157,12 @@ class FaizControlCenterApp(App[None]):
         self._dirty_topics.clear()
         cd = self._cooldown_sec()
         mbox_zoomed = self.layout_manager.zoomed_panel == "mailbox"
-        if "quota" in topics:
-            self._panel_widget("quota").update_snapshot(self.store.quota)  # type: ignore[attr-defined]
+        if "quota" in topics or "cloud" in topics:
+            self._panel_widget("quota").update_snapshot(  # type: ignore[attr-defined]
+                self.store.quota,
+                adc_ok=(self.store.cloud.adc_ok if self.store.cloud else None),
+                adc_error=(self.store.cloud.adc_error if self.store.cloud else None),
+            )
         if "cloud" in topics:
             self._panel_widget("colab").update_snapshot(self.store.cloud, cooldown_sec=cd)  # type: ignore[attr-defined]
         if "mailbox" in topics:
@@ -168,7 +172,11 @@ class FaizControlCenterApp(App[None]):
     def _render_all_panels(self) -> None:
         cd = self._cooldown_sec()
         mbox_zoomed = self.layout_manager.zoomed_panel == "mailbox"
-        self._panel_widget("quota").update_snapshot(self.store.quota)  # type: ignore[attr-defined]
+        self._panel_widget("quota").update_snapshot(  # type: ignore[attr-defined]
+            self.store.quota,
+            adc_ok=(self.store.cloud.adc_ok if self.store.cloud else None),
+            adc_error=(self.store.cloud.adc_error if self.store.cloud else None),
+        )
         self._panel_widget("colab").update_snapshot(self.store.cloud, cooldown_sec=cd)  # type: ignore[attr-defined]
         self._panel_widget("mailbox").update_snapshot(self.store.mailbox, zoomed=mbox_zoomed, cooldown_sec=cd)  # type: ignore[attr-defined]
 

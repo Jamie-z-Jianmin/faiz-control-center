@@ -48,7 +48,7 @@ def _resolve_statusline_script() -> Path:
 
 
 STATUSLINE_SCRIPT = _resolve_statusline_script()
-PREVIEW_SCENARIOS: tuple[str, ...] = ("live", "normal", "limits", "new_session")
+PREVIEW_SCENARIOS: tuple[str, ...] = ("live", "normal", "limits", "gcp", "new_session")
 PREVIEW_WIDTHS: tuple[int | str, ...] = ("auto", 58, 91, 168)
 
 I18N: dict[str, dict[str, Any]] = {
@@ -83,6 +83,7 @@ I18N: dict[str, dict[str, Any]] = {
             "live": "Live",
             "normal": "Normal",
             "limits": "Limits",
+            "gcp": "GCP",
             "new_session": "New",
         },
         "width_auto": "Auto",
@@ -149,6 +150,7 @@ I18N: dict[str, dict[str, Any]] = {
             "live": "实时",
             "normal": "正常",
             "limits": "告警",
+            "gcp": "GCP",
             "new_session": "新话",
         },
         "width_auto": "自动",
@@ -612,8 +614,8 @@ class StatuslineConfigApp(App[None]):
             (cache_dir / "usage_snapshot.json").write_text(
                 json.dumps(
                     {
-                        "pro_5h_pct": 78.42,
-                        "pro_wk_pct": 84.15,
+                        "sub_5h_pct": 78.42,
+                        "sub_wk_pct": 84.15,
                         "claude_5h_pct": 96.5,
                         "claude_wk_pct": 88.2,
                         "quota_gate": "GREEN",
@@ -664,11 +666,11 @@ class StatuslineConfigApp(App[None]):
             (cache_dir / "usage_snapshot.json").write_text(
                 json.dumps(
                     {
-                        "pro_5h_pct": 12.4,
-                        "pro_wk_pct": 34.8,
+                        "sub_5h_pct": 12.4,
+                        "sub_wk_pct": 34.8,
                         "claude_5h_pct": 62.1,
                         "claude_wk_pct": 18.5,
-                        "quota_gate": "WARN_PRO",
+                        "quota_gate": "WARN_SUB",
                         "tokens_1h": 2450000,
                         "pty_fetched_epoch": int(now - 240),
                     }
@@ -714,12 +716,98 @@ class StatuslineConfigApp(App[None]):
             env["FAIZ_TRANSCRIPT_PATH"] = str(t_file)
             return json.dumps({"context_window": {"used_percentage": 92}}).encode("utf-8")
 
+        if scenario == "gcp":
+            env["AGY_ADC_AUTH"] = "1"
+            (cache_dir / "usage_snapshot.json").write_text(
+                json.dumps(
+                    {
+                        "sub_count": 0,
+                        "gcp_count": 2,
+                        "quota_gate": "GREEN",
+                        "gcp_gate": "GREEN",
+                        "tokens_1h": 1240000,
+                        "burn": {
+                            "tokens_1h": 1240000,
+                            "tokens_24h": 8420000,
+                            "by_channel": {
+                                "gcp": {
+                                    "tokens_1h": 1240000,
+                                    "tokens_24h": 8420000,
+                                    "cache_hit_rate": 0.96,
+                                    "active_sessions": 2,
+                                }
+                            },
+                        },
+                        "channels": {"quota_project": "faiz-vertex-prod"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (cache_dir / "cloud_snapshot.json").write_text(
+                json.dumps(
+                    {
+                        "colab_state": "ONLINE",
+                        "idle_remaining_seconds": 2400,
+                        "adc_ok": True,
+                        "gce_running_count": 1,
+                        "gce_instances": [
+                            {
+                                "name": "gpu-spot-1",
+                                "status": "RUNNING",
+                                "provisioning_model": "SPOT",
+                                "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 3600)),
+                            }
+                        ],
+                        "mailbox_tasks_count": 0,
+                        "mailbox_failed_count": 0,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            t_file = fake_home / "preview_gcp.jsonl"
+            t_s = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 10))
+            t_s2 = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 6))
+            t_e = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 2))
+            t_file.write_text(
+                "\n".join(
+                    [
+                        json.dumps(
+                            {
+                                "step_index": 1,
+                                "type": "PLANNER_RESPONSE",
+                                "status": "DONE",
+                                "created_at": t_s,
+                                "input_tokens": 8000,
+                                "cache_read_tokens": 240000,
+                                "output_tokens": 1200,
+                            }
+                        ),
+                        json.dumps(
+                            {
+                                "step_index": 2,
+                                "type": "PLANNER_RESPONSE",
+                                "status": "DONE",
+                                "created_at": t_s2,
+                                "input_tokens": 9000,
+                                "cache_read_tokens": 220000,
+                                "output_tokens": 900,
+                            }
+                        ),
+                        json.dumps({"step_index": 3, "type": "GENERIC", "status": "DONE", "created_at": t_e}),
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            env["FAIZ_TRANSCRIPT_PATH"] = str(t_file)
+            return json.dumps({"context_window": {"used_percentage": 35}}).encode("utf-8")
+
         # "new_session"
         (cache_dir / "usage_snapshot.json").write_text(
             json.dumps(
                 {
-                    "pro_5h_pct": 98.25,
-                    "pro_wk_pct": 94.1,
+                    "sub_5h_pct": 98.25,
+                    "sub_wk_pct": 94.1,
                     "claude_5h_pct": 100.0,
                     "claude_wk_pct": 100.0,
                     "quota_gate": "GREEN",

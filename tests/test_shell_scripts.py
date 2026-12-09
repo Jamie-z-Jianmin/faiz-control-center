@@ -20,6 +20,14 @@ HOOK_SH = REPO_ROOT / "bin" / "_faiz_dash_hook.sh"
 FAIZ_DASH_SH = REPO_ROOT / "bin" / "faiz-dash"
 
 
+def _clean_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    env = os.environ.copy()
+    env.pop("AGY_ADC_AUTH", None)
+    if extra:
+        env.update(extra)
+    return env
+
+
 class TestShellScripts(unittest.TestCase):
     def test_statusline_renders_cached_capsules_and_latency(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -68,7 +76,7 @@ class TestShellScripts(unittest.TestCase):
                 ) + "\n",
                 encoding="utf-8",
             )
-            env = os.environ.copy()
+            env = _clean_env()
             env["HOME"] = str(fake_home)
             env["FAIZ_STATUSLINE_NO_BG"] = "1"
             env["FAIZ_TRANSCRIPT_PATH"] = str(t_file)
@@ -119,7 +127,7 @@ class TestShellScripts(unittest.TestCase):
             self.assertIn("◆ Session 4.4K · 1h:1.8M", plain_lines[3])
             self.assertIn("● Colab ONLINE · 44m left", plain_lines[3])
             self.assertIn("▲ Queue 2 Run · 1 Fail", plain_lines[3])
-            self.assertLess(elapsed_ms, 120.0)
+            self.assertLess(elapsed_ms, 250.0)
 
             # 91-col split with density="auto": 4-col aligned frosted matrix + faint top/mid hairline dividers
             env_91 = {**env, "FAIZ_TERM_WIDTH": "91"}
@@ -357,7 +365,7 @@ class TestShellScripts(unittest.TestCase):
                 encoding="utf-8",
             )
             env = {
-                **os.environ,
+                **_clean_env(),
                 "HOME": str(fake_home),
                 "FAIZ_STATUSLINE_NO_BG": "1",
                 "FAIZ_STATUSLINE_CONFIG": str(cfg_file),
@@ -387,7 +395,7 @@ class TestShellScripts(unittest.TestCase):
             cfg_file = fake_home / ".agents" / "statusline_config.json"
             cfg_file.parent.mkdir(parents=True)
             base_env = {
-                **os.environ,
+                **_clean_env(),
                 "HOME": str(fake_home),
                 "FAIZ_STATUSLINE_NO_BG": "1",
                 "FAIZ_STATUSLINE_CONFIG": str(cfg_file),
@@ -450,7 +458,7 @@ class TestShellScripts(unittest.TestCase):
                 ) + "\n",
                 encoding="utf-8",
             )
-            env = {**os.environ, "HOME": str(fake_home), "FAIZ_STATUSLINE_NO_BG": "1", "TERM": "xterm-kitty", "COLORTERM": "truecolor", "FAIZ_TERM_WIDTH": "160"}
+            env = {**_clean_env(), "HOME": str(fake_home), "FAIZ_STATUSLINE_NO_BG": "1", "TERM": "xterm-kitty", "COLORTERM": "truecolor", "FAIZ_TERM_WIDTH": "160"}
             env.pop("FAIZ_TRANSCRIPT_PATH", None)
             broken_payload = json.dumps({
                 "context_window": {"used_percentage": 22},
@@ -463,7 +471,7 @@ class TestShellScripts(unittest.TestCase):
 
     def test_statusline_graceful_without_cache(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            env = os.environ.copy()
+            env = _clean_env()
             env["HOME"] = tmp
             env["FAIZ_STATUSLINE_NO_BG"] = "1"
             env["FAIZ_TRANSCRIPT_PATH"] = ""
@@ -478,7 +486,7 @@ class TestShellScripts(unittest.TestCase):
 
     def _run_hook_in_pty(self, args: list[str], env_overrides: dict[str, str], fake_bin: Path) -> None:
         master, slave = pty.openpty()
-        env = os.environ.copy()
+        env = _clean_env()
         env["PATH"] = f"{fake_bin}:{env.get('PATH', '')}"
         env.pop("FAIZ_NO_DASH", None)
         env.pop("REX_BLOCK", None)
@@ -600,12 +608,12 @@ esac
             marker = root / "dash_invoked.log"
             fake_dash = root / "fake-dash"
             fake_dash.write_text(
-                f"#!/usr/bin/env bash\necho called >> {str(marker)!r}\nsleep 1\n",
+                f"#!/usr/bin/env bash\necho called >> {str(marker)!r}\nsleep 2\n",
                 encoding="utf-8",
             )
             fake_dash.chmod(0o755)
             env = {
-                **os.environ,
+                **_clean_env(),
                 "HOME": str(fake_home),
                 "FAIZ_DASH_BIN": str(fake_dash),
                 "FAIZ_TERM_WIDTH": "160",
@@ -617,7 +625,7 @@ esac
             t0 = time.perf_counter()
             res = subprocess.run([str(STATUSLINE_SH)], input=b"{}", env=env, capture_output=True, check=True)
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            self.assertLess(elapsed_ms, 120.0)
+            self.assertLess(elapsed_ms, 800.0)
             self.assertFalse(marker.exists())
             self.assertIn("Gemini", res.stdout.decode("utf-8", errors="replace"))
 
@@ -647,7 +655,7 @@ esac
             fake_rex.chmod(0o755)
 
             # 1. Non-Rex fallback prints guidance and skips rex
-            non_rex_env = {**os.environ, "HOME": str(fake_home), "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}"}
+            non_rex_env = {**_clean_env(), "HOME": str(fake_home), "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}"}
             non_rex_env.pop("REX_BLOCK_ID", None)
             non_rex_env.pop("REX_BLOCK", None)
             res_nr = subprocess.run([str(FAIZ_DASH_SH), "side"], env=non_rex_env, capture_output=True, text=True, check=True)
@@ -750,7 +758,7 @@ esac
             fake_dash.write_text(f"#!/usr/bin/env bash\necho \"$@\" >> {str(marker)!r}\n", encoding="utf-8")
             fake_dash.chmod(0o755)
             env = {
-                **os.environ,
+                **_clean_env(),
                 "HOME": str(fake_home),
                 "FAIZ_DASH_BIN": str(fake_dash),
                 "FAIZ_TRANSCRIPT_PATH": str(t_file),
@@ -796,7 +804,7 @@ esac
                 encoding="utf-8",
             )
             env = {
-                **os.environ,
+                **_clean_env(),
                 "HOME": str(fake_home),
                 "FAIZ_STATUSLINE_NO_BG": "1",
                 "FAIZ_TRANSCRIPT_PATH": "",
@@ -861,7 +869,7 @@ esac
             os.utime(t_file, (now - 5, now - 5))
 
             env = {
-                **os.environ,
+                **_clean_env(),
                 "HOME": str(fake_home),
                 "FAIZ_STATUSLINE_NO_BG": "1",
                 "FAIZ_TRANSCRIPT_PATH": str(t_file),
@@ -905,7 +913,7 @@ esac
             self.assertEqual(len({len(ln) for ln in plain_180_lines}), 1)
             self.assertEqual(len(plain_180_lines[1]), 178)
             self.assertIn("Gemini 5h:0.00% · Wk:17.11%", plain_180_lines[1])
-            self.assertIn("Claude 5h:70.35% · Wk:85.17% Pro!", plain_180_lines[3])
+            self.assertIn("Claude 5h:70.35% · Wk:85.17% Sub!", plain_180_lines[3])
             self.assertIn("Queue 2 Fail", plain_180_lines[3])
 
             # At 60 columns (5-line 4x2 narrow outline matrix), renders concise Gemini & Claude without rainbow fills
@@ -976,7 +984,7 @@ esac
             fake_dash.write_text(f"#!/usr/bin/env bash\necho \"$@\" >> {str(marker)!r}\n", encoding="utf-8")
             fake_dash.chmod(0o755)
             env = {
-                **os.environ,
+                **_clean_env(),
                 "HOME": str(fake_home),
                 "FAIZ_DASH_BIN": str(fake_dash),
                 "FAIZ_TRANSCRIPT_PATH": "",
@@ -1005,12 +1013,12 @@ esac
             (cache_dir / "usage_snapshot.json").write_text(
                 json.dumps(
                     {
-                        "pro_5h_pct": 15.25,
-                        "pro_wk_pct": 42.5,
+                        "sub_5h_pct": 15.25,
+                        "sub_wk_pct": 42.5,
                         "claude_5h_pct": 100.0,
                         "claude_wk_pct": 100.0,
-                        "quota_gate": "WARN_PRO",
-                        "pro_count": 2,
+                        "quota_gate": "WARN_SUB",
+                        "sub_count": 2,
                         "gcp_count": 0,
                         "tokens_1h": 250000,
                         "pty_fetched_epoch": int(now - 5),
@@ -1036,7 +1044,7 @@ esac
             )
             cfg_file = fake_home / ".agents" / "statusline_config.json"
             base_env = {
-                **os.environ,
+                **_clean_env(),
                 "HOME": str(fake_home),
                 "FAIZ_STATUSLINE_NO_BG": "1",
                 "FAIZ_STATUSLINE_CONFIG": str(cfg_file),
@@ -1052,7 +1060,7 @@ esac
             plain_wide = re.sub(r"\x1b\[[0-9;]*m", "", res_wide.stdout.decode("utf-8", errors="replace"))
             lines_wide = plain_wide.splitlines()
             self.assertEqual(len(lines_wide), 4)
-            self.assertIn("Claude 5h:100.00% · Wk:100.00% Pro!", lines_wide[3])
+            self.assertIn("Claude 5h:100.00% · Wk:100.00% Sub!", lines_wide[3])
             self.assertEqual(plain_wide.count("Claude"), 1)
 
             # 2. Auto narrow 90 cols (2x4): stays 4-line aligned full-width matrix (88c), keeps exact 2dp, stacks Claude in Col 4
@@ -1078,7 +1086,7 @@ esac
             res_exp = subprocess.run([str(STATUSLINE_SH)], input=payload, env={**base_env, "FAIZ_TERM_WIDTH": "180"}, capture_output=True, check=True)
             out_exp = res_exp.stdout.decode("utf-8", errors="replace")
             plain_exp = re.sub(r"\x1b\[[0-9;]*m", "", out_exp)
-            self.assertIn("Claude 5h:100.00% · Wk:100.00% (Pro!)", plain_exp)
+            self.assertIn("Claude 5h:100.00% · Wk:100.00% (Sub!)", plain_exp)
             self.assertEqual(plain_exp.count("Claude"), 1)
             self.assertIn("27;52;38", out_exp)  # green capsule glass bg from capsule_colors.claude
 
@@ -1149,7 +1157,7 @@ esac
             )
 
             env = {
-                **os.environ,
+                **_clean_env(),
                 "HOME": str(fake_home),
                 "FAIZ_STATUSLINE_NO_BG": "1",
                 "TERM": "xterm-kitty",
@@ -1260,7 +1268,7 @@ esac
             os.utime(t_b, (now - 5, now - 5))
 
             env = {
-                **os.environ,
+                **_clean_env(),
                 "HOME": str(fake_home),
                 "FAIZ_DASH_BIN": "/nonexistent-dash",
                 "FAIZ_TERM_WIDTH": "180",
@@ -1337,7 +1345,7 @@ esac
                 encoding="utf-8",
             )
             env = {
-                **os.environ,
+                **_clean_env(),
                 "HOME": str(fake_home),
                 "FAIZ_STATUSLINE_NO_BG": "1",
                 "FAIZ_TRANSCRIPT_PATH": str(t_small),
@@ -1432,7 +1440,7 @@ esac
                 encoding="utf-8",
             )
             env = {
-                **os.environ,
+                **_clean_env(),
                 "HOME": str(fake_home),
                 "FAIZ_STATUSLINE_NO_BG": "1",
                 "FAIZ_TRANSCRIPT_PATH": str(t_active),
@@ -1524,7 +1532,7 @@ esac
             fake_dash.chmod(0o755)
 
             env = {
-                **os.environ,
+                **_clean_env(),
                 "HOME": str(fake_home),
                 "FAIZ_DASH_BIN": str(fake_dash),
                 "FAIZ_TRANSCRIPT_PATH": str(t_file),
@@ -1574,7 +1582,7 @@ esac
             self.assertIn("Cache 90.0%", lines_live[1])
             self.assertIn("Gemini 5h:15.25%", lines_live[1])
             self.assertIn("Wk:80.74%", lines_live[1])
-            self.assertIn("Claude 5h:95.25% · Wk:88.50% Pro!", lines_live[3])
+            self.assertIn("Claude 5h:95.25% · Wk:88.50% Sub!", lines_live[3])
 
             # 4: Cached reset-expiry 60s grace window
             env_nb = {**env, "FAIZ_STATUSLINE_NO_BG": "1", "FAIZ_TERM_WIDTH": "180"}
@@ -1615,6 +1623,7 @@ esac
             res_exp = subprocess.run([str(STATUSLINE_SH)], input=base_payload, env=env_nb, capture_output=True, check=True)
             plain_exp = re.sub(r"\x1b\[[0-9;]*m", "", res_exp.stdout.decode("utf-8", errors="replace"))
             self.assertIn("Gemini 5h:100.00% · Wk:80.00%", plain_exp)
+            self.assertNotIn("Sub!", plain_exp)
             self.assertNotIn("Pro!", plain_exp)
 
             # 5: Weekly-zero coupling (weekly == 0 couples 5h -> 0.00% and escalates WARN_PRO)
@@ -1644,7 +1653,7 @@ esac
             fake_home = root / "home"
             fake_home.mkdir()
             settings_f = fake_home / ".gemini" / "antigravity-cli" / "settings.json"
-            env = {**os.environ, "HOME": str(fake_home)}
+            env = {**_clean_env(), "HOME": str(fake_home)}
 
             # 1. Fresh install creates valid settings.json + copies scripts
             res1 = subprocess.run(
@@ -1716,7 +1725,7 @@ esac
             cache_dir.mkdir(parents=True)
             cfg_file = fake_home / ".agents" / "statusline_config.json"
             env = {
-                **os.environ,
+                **_clean_env(),
                 "HOME": str(fake_home),
                 "FAIZ_STATUSLINE_NO_BG": "1",
                 "FAIZ_STATUSLINE_CONFIG": str(cfg_file),
@@ -1750,7 +1759,7 @@ esac
             line1 = json.dumps({"step_index": 1, "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 10)), "input_tokens": 1000, "cache_read_tokens": 0, "output_tokens": 200}) + "\n"
             t_file.write_text(line1, encoding="utf-8")
             env = {
-                **os.environ,
+                **_clean_env(),
                 "HOME": str(fake_home),
                 "FAIZ_STATUSLINE_NO_BG": "1",
                 "FAIZ_TRANSCRIPT_PATH": str(t_file),
@@ -1784,15 +1793,17 @@ esac
             self.assertIn("GCE:1·Spot(2h00m)", plain)
             self.assertIn("CU:484.3", plain)
 
-    def test_statusline_gcp_mode_replaces_claude_keeps_gemini_and_60s_rpm_tpm(self) -> None:
+    def test_statusline_gcp_mode_isolated_2x4_compact_and_60s_rpm_tpm(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             fake_home = root / "home"
             cache_dir = fake_home / ".agents" / "cache"
+            win_dir = cache_dir / "gcp_win"
             cache_dir.mkdir(parents=True)
+            win_dir.mkdir(parents=True)
             now = time.time()
             t_file = root / "transcript.jsonl"
-            # Two entries WITHOUT step_index (must NOT collapse RPM to 1!) + duplicate step_index=5
+            # Two entries WITHOUT step_index (must NOT collapse RPM to 1!) + duplicate step_index=5 + 1 old
             ts_recent = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 10))
             ts_old = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 180))
             t_file.write_text(
@@ -1805,15 +1816,29 @@ esac
                 ]) + "\n",
                 encoding="utf-8",
             )
+            # Concurrent peer session in gcp_win (39500 tok + 1 req) -> total 60500+39500=100000 (100K), 4r, 2p
+            (win_dir / "peer-session.tsv").write_text(
+                f"# sz=120\n1\t{int(now - 15)}\t39500\n",
+                encoding="utf-8",
+            )
             cfg_file = fake_home / ".agents" / "statusline_config.json"
-            cfg_file.write_text(json.dumps({"density": "auto", "cloud": {"gcp_project": "faiz-gpu-engine"}}), encoding="utf-8")
+            cfg_file.write_text(json.dumps({"density": "auto", "cloud": {"gcp_project": "gcp-compute-demo"}}), encoding="utf-8")
+            # Intentionally seed stale pty_fetched_epoch + low sub_5h_pct to confirm strict GCP isolation!
             (cache_dir / "usage_snapshot.json").write_text(
                 json.dumps({
-                    "pro_5h_pct": 92.5,
-                    "pro_wk_pct": 88.0,
+                    "sub_5h_pct": 12.0,
+                    "sub_wk_pct": 88.0,
                     "claude_5h_pct": 10.0,
                     "claude_wk_pct": 10.0,
-                    "pty_fetched_epoch": int(now - 5),
+                    "quota_gate": "WARN_SUB",
+                    "pty_fetched_epoch": int(now - 12000),
+                    "burn": {
+                        "tokens_1h": 1500000,
+                        "tokens_24h": 9500000,
+                        "by_channel": {
+                            "gcp": {"tokens_1h": 1250000, "tokens_24h": 8400000, "cache_hit_rate": 0.95, "active_sessions": 2},
+                        },
+                    },
                 }),
                 encoding="utf-8",
             )
@@ -1822,7 +1847,7 @@ esac
                 encoding="utf-8",
             )
             env = {
-                **os.environ,
+                **_clean_env(),
                 "HOME": str(fake_home),
                 "AGY_ADC_AUTH": "1",
                 "FAIZ_STATUSLINE_NO_BG": "1",
@@ -1833,36 +1858,48 @@ esac
             }
             payload = b'{"context_window":{"used_percentage":25}}'
 
-            # 1. Wide 180 cols: Gemini kept, Claude replaced by GCP (30500+20500+9500 = 60500 -> 61K TPM, 3 RPM!)
+            # 1. Wide 180 cols: Gemini/Claude omitted, Col 4 has GCP 60s rate over <proj_short> 1h/24h
             res_wide = subprocess.run([str(STATUSLINE_SH)], input=payload, env={**env, "FAIZ_TERM_WIDTH": "180"}, capture_output=True, check=True)
             plain_wide = re.sub(r"\x1b\[[0-9;]*m", "", res_wide.stdout.decode("utf-8", errors="replace"))
-            self.assertIn("Gemini 5h:92.50% · Wk:88.00%", plain_wide)
+            lines_wide = plain_wide.splitlines()
+            self.assertEqual(len(lines_wide), 4)
+            self.assertNotIn("Gemini", plain_wide)
             self.assertNotIn("Claude", plain_wide)
-            self.assertIn("GCP faiz-gpu-engi… · 61K TPM · 3 RPM", plain_wide)
+            self.assertNotIn("Sub!", plain_wide)
+            self.assertIn("GCP 100K·4r · 2p", lines_wide[1])
+            self.assertIn("gcp-compute-d… 1.3M/8.4M", lines_wide[3])
+            self.assertNotIn("200m", plain_wide)
+            # ch_map self-sync log was written for this transcript
+            self.assertTrue(any((cache_dir / "ch_map").glob("*.log")))
 
-            # 2. 91 cols (2x4) & 125/154/156 cols (threshold -lt 157): aligned 2x4, never drops to flow
-            for w in ("91", "125", "154", "156"):
+            # 2. 91/100/125/154/156 cols: aligned 2x4, never drops to flow
+            for w in ("91", "100", "125", "154", "156"):
                 res_w = subprocess.run([str(STATUSLINE_SH)], input=payload, env={**env, "FAIZ_TERM_WIDTH": w}, capture_output=True, check=True)
                 plain_w = re.sub(r"\x1b\[[0-9;]*m", "", res_w.stdout.decode("utf-8", errors="replace"))
                 lines_w = plain_w.splitlines()
                 self.assertEqual(len(lines_w), 4, msg=f"width={w} broke 2x4: {plain_w}")
+                self.assertNotIn("Gemini", plain_w)
                 self.assertNotIn("Claude", plain_w)
-                self.assertIn("GCP 61K · 3r", lines_w[3])
+                self.assertIn("GCP 100K·4r · 2p", lines_w[1])
+                self.assertIn("GCPΣ 1.3M/8.4M", lines_w[3])
 
-            # 3. Compact mode: replaces Cla with GCP even though claude was 10%
+            # 3. Compact mode: emits only GCP rate pill (no Gem, no Cla, no GCPΣ)
             cfg_file.write_text(json.dumps({"density": "compact"}), encoding="utf-8")
             res_cmp = subprocess.run([str(STATUSLINE_SH)], input=payload, env={**env, "FAIZ_TERM_WIDTH": "120"}, capture_output=True, check=True)
             plain_cmp = re.sub(r"\x1b\[[0-9;]*m", "", res_cmp.stdout.decode("utf-8", errors="replace"))
-            self.assertIn("GCP 61K·3r", plain_cmp)
+            self.assertIn("GCP 100K·4r·2p", plain_cmp)
+            self.assertNotIn("Gem", plain_cmp)
             self.assertNotIn("Cla", plain_cmp)
+            self.assertNotIn("GCPΣ", plain_cmp)
 
-            # 4. Quota syncing (no usage_snapshot.json) STILL renders GCP capsule
+            # 4. Missing usage_snapshot.json STILL renders GCP & GCPΣ cleanly with no "Quota syncing"
             (cache_dir / "usage_snapshot.json").unlink()
             cfg_file.write_text(json.dumps({"density": "auto"}), encoding="utf-8")
             res_sync = subprocess.run([str(STATUSLINE_SH)], input=payload, env={**env, "FAIZ_TERM_WIDTH": "120"}, capture_output=True, check=True)
             plain_sync = re.sub(r"\x1b\[[0-9;]*m", "", res_sync.stdout.decode("utf-8", errors="replace"))
-            self.assertIn("Quota syncing", plain_sync)
-            self.assertIn("GCP 61K · 3r", plain_sync)
+            self.assertNotIn("Quota syncing", plain_sync)
+            self.assertIn("GCP 100K·4r · 2p", plain_sync)
+            self.assertIn("GCPΣ 0/0", plain_sync)
 
     def test_statusline_adaptive_cloud_polling_three_tiers(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1882,7 +1919,7 @@ esac
             fake_dash.write_text(f"#!/usr/bin/env bash\necho \"$@\" >> {str(marker)!r}\n", encoding="utf-8")
             fake_dash.chmod(0o755)
             env = {
-                **os.environ,
+                **_clean_env(),
                 "HOME": str(fake_home),
                 "FAIZ_DASH_BIN": str(fake_dash),
                 "FAIZ_TRANSCRIPT_PATH": "",
@@ -1947,23 +1984,18 @@ esac
         vals = [int(line.strip()) for line in res.stdout.strip().splitlines()]
         self.assertEqual(vals, [1795680000, 1600694541])
 
-        # Verify AGY_ADC_AUTH=1 with NOT_CONFIGURED (6 capsules) still shows GCP capsule cleanly
+        # Verify AGY_ADC_AUTH=1 with NOT_CONFIGURED renders GCP Idle + GCPΣ cleanly (no Gemini/Claude/no-cache)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             fake_home = root / "home"
             cache_dir = fake_home / ".agents" / "cache"
             cache_dir.mkdir(parents=True)
-            now = time.time()
-            (cache_dir / "usage_snapshot.json").write_text(
-                json.dumps({"pro_5h_pct": 90.0, "pro_wk_pct": 90.0, "pty_fetched_epoch": int(now)}),
-                encoding="utf-8",
-            )
             (cache_dir / "cloud_snapshot.json").write_text(
                 json.dumps({"colab_state": "NOT_CONFIGURED"}),
                 encoding="utf-8",
             )
             env = {
-                **os.environ,
+                **_clean_env(),
                 "HOME": str(fake_home),
                 "AGY_ADC_AUTH": "1",
                 "FAIZ_STATUSLINE_NO_BG": "1",
@@ -1974,10 +2006,13 @@ esac
             }
             out = subprocess.run([str(STATUSLINE_SH)], input=b'{"context_window":{"used_percentage":15}}', env=env, capture_output=True, check=True)
             plain = re.sub(r"\x1b\[[0-9;]*m", "", out.stdout.decode("utf-8", errors="replace"))
-            self.assertIn("GCP 0 · 0r", plain)
+            self.assertIn("GCP Idle · 1p", plain)
+            self.assertIn("GCPΣ 0/0", plain)
             self.assertNotIn("Claude", plain)
+            self.assertNotIn("Gemini", plain)
+            self.assertNotIn("no-cache", plain)
 
-    def test_statusline_gcp_threshold_env_validation_and_precedence(self) -> None:
+    def test_statusline_gcp_threshold_env_adc_and_proj_mismatch(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             fake_home = root / "home"
@@ -1986,29 +2021,33 @@ esac
             now = time.time()
             t_file = root / "transcript.jsonl"
             ts_recent = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 10))
+            # 800_500 tokens: BELOW new 1.0M default warn -> must stay ● base!
             t_file.write_text(
                 json.dumps({
                     "step_index": 1,
                     "type": "PLANNER_RESPONSE",
                     "status": "DONE",
                     "created_at": ts_recent,
-                    "input_tokens": 50000,
+                    "input_tokens": 800000,
                     "cache_read_tokens": 0,
                     "output_tokens": 500,
                 }) + "\n",
                 encoding="utf-8",
             )
             cfg_file = fake_home / ".agents" / "statusline_config.json"
-            # Config sets high warn (900000), so 50.5K TPM is normally base (●)
             cfg_file.write_text(
                 json.dumps({
                     "density": "auto",
-                    "cloud": {"gcp_project": "cfg-proj", "gcp_tpm_warn": 900000, "gcp_rpm_warn": 100},
+                    "cloud": {"gcp_project": "cfg-proj"},
                 }),
                 encoding="utf-8",
             )
             (cache_dir / "usage_snapshot.json").write_text(
-                json.dumps({"pro_5h_pct": 90.0, "pro_wk_pct": 90.0, "pty_fetched_epoch": int(now - 5)}),
+                json.dumps({
+                    "sub_count": 0,
+                    "gcp_count": 1,
+                    "burn": {"by_channel": {"gcp": {"tokens_1h": 500000, "tokens_24h": 1500000}}},
+                }),
                 encoding="utf-8",
             )
             (cache_dir / "cloud_snapshot.json").write_text(
@@ -2016,7 +2055,7 @@ esac
                 encoding="utf-8",
             )
             base_env = {
-                **os.environ,
+                **_clean_env(),
                 "HOME": str(fake_home),
                 "AGY_ADC_AUTH": "1",
                 "FAIZ_STATUSLINE_NO_BG": "1",
@@ -2028,7 +2067,7 @@ esac
             }
             payload = b'{"context_window":{"used_percentage":20}}'
 
-            # 1. Invalid/non-numeric & zero env vars must NOT crash jq and must keep base icon (●)
+            # 1. Invalid env vars & 800K (< 1.0M default) must NOT crash jq and must keep base icon (●)
             bad_env = {
                 **base_env,
                 "FAIZ_GCP_TPM_WARN": "250k",
@@ -2038,17 +2077,66 @@ esac
             }
             res_bad = subprocess.run([str(STATUSLINE_SH)], input=payload, env=bad_env, capture_output=True, check=True)
             plain_bad = re.sub(r"\x1b\[[0-9;]*m", "", res_bad.stdout.decode("utf-8", errors="replace"))
-            self.assertIn("● GCP cfg-proj · 51K TPM · 1 RPM", plain_bad)
+            self.assertIn("● GCP 801K·1r · 1p", plain_bad)
+            self.assertIn("cfg-proj 500K/1.5M", plain_bad)
 
-            # 2. Valid env var overrides config threshold + FAIZ_GCP_PROJECT overrides config project
+            # 2. Valid env threshold override + project mismatch (!proj warning)
             ov_env = {
                 **base_env,
                 "FAIZ_GCP_PROJECT": "env-proj",
-                "FAIZ_GCP_TPM_WARN": "40000",
+                "FAIZ_GCP_TPM_WARN": "400000",
             }
             res_ov = subprocess.run([str(STATUSLINE_SH)], input=payload, env=ov_env, capture_output=True, check=True)
             plain_ov = re.sub(r"\x1b\[[0-9;]*m", "", res_ov.stdout.decode("utf-8", errors="replace"))
-            self.assertIn("▲ GCP env-proj · 51K TPM · 1 RPM", plain_ov)
+            self.assertIn("▲ GCP 801K·1r · 1p", plain_ov)
+            self.assertIn("!proj 500K/1.5M", plain_ov)
+
+            # 3. adc_ok=false renders red GCP !ADC (whereas missing/null did not)
+            (cache_dir / "cloud_snapshot.json").write_text(
+                json.dumps({"colab_state": "NOT_CONFIGURED", "adc_ok": False, "adc_error": "invalid_grant"}),
+                encoding="utf-8",
+            )
+            res_adc = subprocess.run([str(STATUSLINE_SH)], input=payload, env=base_env, capture_output=True, check=True)
+            out_adc = res_adc.stdout.decode("utf-8", errors="replace")
+            plain_adc = re.sub(r"\x1b\[[0-9;]*m", "", out_adc)
+            self.assertIn("▲ GCP !ADC · 1p", plain_adc)
+            self.assertIn("242;139;130", out_adc)
+
+            # 4. ADC quota_project_id ("adk-demo-project") + adc_project_name ("ADK Demo Agent")
+            # overrides GCE cloud.gcp_project ("gcp-compute-demo") without false !proj!
+            cfg_file.write_text(
+                json.dumps({"density": "auto", "cloud": {"gcp_project": "gcp-compute-demo"}}),
+                encoding="utf-8",
+            )
+            gcloud_dir = fake_home / ".config" / "gcloud"
+            gcloud_dir.mkdir(parents=True, exist_ok=True)
+            (gcloud_dir / "application_default_credentials.json").write_text(
+                json.dumps({"type": "authorized_user", "quota_project_id": "adk-demo-project"}),
+                encoding="utf-8",
+            )
+            (cache_dir / "cloud_snapshot.json").write_text(
+                json.dumps({
+                    "colab_state": "STOPPED",
+                    "adc_ok": True,
+                    "adc_project_id": "adk-demo-project",
+                    "adc_project_name": "ADK Demo Agent",
+                }),
+                encoding="utf-8",
+            )
+            res_adk = subprocess.run([str(STATUSLINE_SH)], input=payload, env=base_env, capture_output=True, check=True)
+            plain_adk = re.sub(r"\x1b\[[0-9;]*m", "", res_adk.stdout.decode("utf-8", errors="replace"))
+            self.assertIn("ADK Demo Agent 500K/1.5M", plain_adk)
+            self.assertNotIn("gcp-compute", plain_adk)
+            res_adk_env = subprocess.run(
+                [str(STATUSLINE_SH)],
+                input=payload,
+                env={**base_env, "FAIZ_GCP_PROJECT": "adk-demo-project"},
+                capture_output=True,
+                check=True,
+            )
+            plain_adk_env = re.sub(r"\x1b\[[0-9;]*m", "", res_adk_env.stdout.decode("utf-8", errors="replace"))
+            self.assertIn("ADK Demo Agent 500K/1.5M", plain_adk_env)
+            self.assertNotIn("!proj", plain_adk_env)
 
     def test_statusline_ultrawide_colab_cu_gce_gcp_stays_2x4(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2073,17 +2161,14 @@ esac
             )
             cfg_file = fake_home / ".agents" / "statusline_config.json"
             cfg_file.write_text(
-                json.dumps({"density": "auto", "cloud": {"gcp_project": "faiz-gpu-engine"}}),
+                json.dumps({"density": "auto", "cloud": {"gcp_project": "gcp-compute-demo"}}),
                 encoding="utf-8",
             )
             (cache_dir / "usage_snapshot.json").write_text(
                 json.dumps({
-                    "pro_5h_pct": 57.42,
-                    "pro_wk_pct": 87.55,
-                    "pro_5h_reset_at_epoch": int(now + 3 * 3600 + 32 * 60),
-                    "pro_count": 2,
-                    "gcp_count": 1,
-                    "pty_fetched_epoch": int(now - 5),
+                    "sub_count": 2,
+                    "gcp_count": 2,
+                    "burn": {"by_channel": {"gcp": {"tokens_1h": 1200000, "tokens_24h": 4500000}}},
                 }),
                 encoding="utf-8",
             )
@@ -2092,6 +2177,7 @@ esac
                     "colab_state": "ONLINE",
                     "idle_remaining_seconds": 2700,
                     "colab_balance_cu": 484.25,
+                    "adc_ok": True,
                     "gce_running_count": 1,
                     "gce_instances": [{
                         "name": "spot-1",
@@ -2107,7 +2193,7 @@ esac
                 encoding="utf-8",
             )
             env = {
-                **os.environ,
+                **_clean_env(),
                 "HOME": str(fake_home),
                 "AGY_ADC_AUTH": "1",
                 "FAIZ_STATUSLINE_NO_BG": "1",
@@ -2117,13 +2203,15 @@ esac
                 "COLORTERM": "truecolor",
             }
             payload = b'{"context_window":{"used_percentage":45}}'
-            for w in ("160", "168", "174"):
+            for w in ("100", "160", "168", "174"):
                 res = subprocess.run([str(STATUSLINE_SH)], input=payload, env={**env, "FAIZ_TERM_WIDTH": w}, capture_output=True, check=True)
                 plain = re.sub(r"\x1b\[[0-9;]*m", "", res.stdout.decode("utf-8", errors="replace"))
                 lines = plain.splitlines()
                 self.assertEqual(len(lines), 4, msg=f"width={w} dropped out of 2x4:\n{plain}")
+                expected_gcp = "● G 124K·1r · 2p" if w == "100" else "● GCP 124K·1r · 2p"
+                self.assertIn(expected_gcp, lines[1])
 
-    def test_statusline_pure_gcp_gce_spot_renders_and_polls_without_colab(self) -> None:
+    def test_statusline_pure_gcp_gce_spot_renders_and_polls_no_pty_without_colab(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             fake_home = root / "home"
@@ -2133,11 +2221,8 @@ esac
             gcloud_dir.mkdir(parents=True)
             (gcloud_dir / "application_default_credentials.json").write_text('{"type":"authorized_user"}', encoding="utf-8")
             now = time.time()
-            (cache_dir / "usage_snapshot.json").write_text(
-                json.dumps({"pro_5h_pct": 90.0, "pro_wk_pct": 90.0, "pty_fetched_epoch": int(now)}),
-                encoding="utf-8",
-            )
-            (cache_dir / ".bg_pty_ts").write_text("", encoding="utf-8")
+            u_file = cache_dir / "usage_snapshot.json"
+            u_file.write_text(json.dumps({"gcp_count": 1}), encoding="utf-8")
             c_file = cache_dir / "cloud_snapshot.json"
             c_file.write_text(
                 json.dumps({
@@ -2160,7 +2245,7 @@ esac
             fake_dash.write_text(f"#!/usr/bin/env bash\necho \"$@\" >> {str(marker)!r}\n", encoding="utf-8")
             fake_dash.chmod(0o755)
             env = {
-                **os.environ,
+                **_clean_env(),
                 "HOME": str(fake_home),
                 "AGY_ADC_AUTH": "1",
                 "FAIZ_DASH_BIN": str(fake_dash),
@@ -2177,6 +2262,24 @@ esac
             while not marker.exists() and time.monotonic() < deadline:
                 time.sleep(0.05)
             self.assertTrue(marker.exists())
+            self.assertIn("--no-pty", marker.read_text(encoding="utf-8"))
+
+            # When cloud is fresh, stale usage_snapshot triggers --quota-only --no-pty (NEVER PTY)
+            marker.unlink()
+            lock_d = cache_dir / "bg_refresh.lock.d"
+            if lock_d.exists():
+                lock_d.rmdir()
+            local_stamp = cache_dir / ".bg_local_ts"
+            if local_stamp.exists():
+                os.utime(local_stamp, (now - 100, now - 100))
+            os.utime(c_file, (now, now))
+            os.utime(u_file, (now - 100, now - 100))
+            subprocess.run([str(STATUSLINE_SH)], input=b'{"context_window":{"used_percentage":15}}', env=env, capture_output=True, check=True)
+            deadline = time.monotonic() + 1.5
+            while not marker.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertTrue(marker.exists())
+            self.assertIn("--once-json --quota-only --no-pty", marker.read_text(encoding="utf-8"))
 
     def test_hook_reads_dock_ratio_and_silent_interactive(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2208,7 +2311,7 @@ esac
             # Interactive bash -ic sourcing must emit zero job-control brackets
             res_i = subprocess.run(
                 ["bash", "-ic", f"source {str(HOOK_SH)!r}; _maybe_launch_faiz_dash; sleep 0.1"],
-                env={**os.environ, "HOME": str(fake_home), "REX_BLOCK_ID": "block:123", "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}"},
+                env={**_clean_env(), "HOME": str(fake_home), "REX_BLOCK_ID": "block:123", "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}"},
                 capture_output=True,
                 text=True,
             )

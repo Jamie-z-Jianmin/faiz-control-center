@@ -52,12 +52,27 @@ class ModelBucketQuota:
 
 @dataclass(frozen=True)
 class ProcessChannelInfo:
-    """Live local agy process channel split (Pro vs GCP ADC)."""
+    """Live local agy process channel split (Sub vs GCP ADC)."""
 
-    pro_count: int = 0
+    sub_count: int = 0
     gcp_count: int = 0
     quota_project: str = ""
     active_auth_method: str = ""
+
+    @property
+    def pro_count(self) -> int:
+        return self.sub_count
+
+
+@dataclass(frozen=True)
+class ChannelBurnSummary:
+    """Per-channel 1h/24h net burn and prompt cache hit statistics."""
+
+    tokens_1h: int = 0
+    tokens_24h: int = 0
+    cache_hit_rate: float = 0.0
+    active_sessions: int = 0
+    by_model_24h: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -69,6 +84,10 @@ class TokenBurnStats:
     cache_hit_rate: float = 0.0
     active_sessions: int = 0
     by_model_24h: dict[str, int] = field(default_factory=dict)
+    by_channel: dict[str, ChannelBurnSummary] = field(default_factory=dict)
+    gcp_tpm_60: int = 0
+    gcp_rpm_60: int = 0
+    gcp_active_cids: int = 0
 
 
 @dataclass(frozen=True)
@@ -81,6 +100,7 @@ class QuotaSnapshot:
     channels: ProcessChannelInfo = field(default_factory=ProcessChannelInfo)
     burn: TokenBurnStats = field(default_factory=TokenBurnStats)
     quota_gate: str = "GREEN"
+    gcp_gate: str = "GREEN"
     source: str = "init"
     pty_fetched_epoch: int = 0
     error: Optional[str] = None
@@ -125,6 +145,10 @@ class ColabGcpSnapshot:
     colab_source: str = "drive"
     colab_balance_cu: Optional[float] = None
     colab_usage_rate: str = ""
+    adc_ok: Optional[bool] = None
+    adc_error: Optional[str] = None
+    adc_project_id: str = ""
+    adc_project_name: str = ""
     error: Optional[str] = None
     stale: bool = False
 

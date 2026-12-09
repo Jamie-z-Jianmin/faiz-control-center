@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -492,14 +493,14 @@ class TestCloudProbe(unittest.IsolatedAsyncioTestCase):
                     "client_id": "cid-123",
                     "client_secret": "csec-xyz",
                     "refresh_token": "rt-secret",
-                    "quota_project_id": "faiz-gpu-engine",
+                    "quota_project_id": "gcp-compute-demo",
                 }),
                 encoding="utf-8",
             )
             probe = CloudProbe(
                 FakeDriveGateway(status_payload={"status": "STOPPED"}),
                 gcloud_bin="",
-                gcp_project="faiz-gpu-engine",
+                gcp_project="gcp-compute-demo",
                 backoff_path=cache_dir / "cloud_backoff.json",
                 cache_dir=cache_dir,
                 adc_path=adc_file,
@@ -539,8 +540,8 @@ class TestCloudProbe(unittest.IsolatedAsyncioTestCase):
                             "zones/us-central1-a": {
                                 "instances": [{
                                     "name": "spot-worker-1",
-                                    "zone": "https://www.googleapis.com/compute/v1/projects/faiz-gpu-engine/zones/us-central1-a",
-                                    "machineType": "https://www.googleapis.com/compute/v1/projects/faiz-gpu-engine/machineTypes/n2-highcpu-4",
+                                    "zone": "https://www.googleapis.com/compute/v1/projects/gcp-compute-demo/zones/us-central1-a",
+                                    "machineType": "https://www.googleapis.com/compute/v1/projects/gcp-compute-demo/machineTypes/n2-highcpu-4",
                                     "creationTimestamp": "2026-11-26T06:00:00.123-07:00",
                                     "status": "RUNNING",
                                     "scheduling": {"provisioningModel": "SPOT"},
@@ -617,6 +618,90 @@ class TestCloudProbe(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(snap2.colab_state, "ONLINE")
             self.assertAlmostEqual(snap2.colab_balance_cu or 0.0, 321.5)
             self.assertIsNone(snap2.error)
+
+    async def test_adc_health_status_detection_on_oauth_and_compute_errors(self) -> None:
+        import io
+        import urllib.error
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cache_dir = root / "cache"
+            cache_dir.mkdir()
+            adc_file = root / "adc.json"
+            adc_file.write_text(
+                json.dumps({
+                    "type": "authorized_user",
+                    "client_id": "cid-1",
+                    "client_secret": "csec-1",
+                    "refresh_token": "rt-bad",
+                    "quota_project_id": "faiz-proj",
+                }),
+                encoding="utf-8",
+            )
+            probe = CloudProbe(
+                FakeDriveGateway(status_payload=None),
+                gcloud_bin="",
+                gcp_project="faiz-proj",
+                backoff_path=cache_dir / "cloud_backoff.json",
+                cache_dir=cache_dir,
+                adc_path=adc_file,
+            )
+
+            # 1. OAuth HTTP 400 (revoked/expired ADC) -> adc_ok=False
+            def fail_oauth(req: object, timeout: float = 0.0) -> object:
+                url = getattr(req, "full_url", "")
+                raise urllib.error.HTTPError(url, 400, "Bad Request", {}, io.BytesIO(b'{"error":"invalid_grant"}'))  # type: ignore[arg-type]
+
+            with mock.patch("urllib.request.urlopen", side_effect=fail_oauth):
+                with mock.patch.dict(os.environ, {"AGY_ADC_AUTH": "1"}):
+                    snap_bad = await probe.collect(force=True)
+            self.assertFalse(snap_bad.adc_ok)
+            self.assertIn("400", snap_bad.adc_error or "")
+
+            # 2. Valid OAuth + Compute HTTP 403 (API permission denied, NOT ADC auth failure) -> adc_ok=True
+            class _Resp:
+                def __init__(self, data: bytes) -> None:
+                    self._d = data
+                def read(self) -> bytes:
+                    return self._d
+                def __enter__(self) -> "_Resp":
+                    return self
+                def __exit__(self, *a: object) -> None:
+                    return None
+
+            def perm_403(req: object, timeout: float = 0.0) -> _Resp:
+                url = getattr(req, "full_url", "")
+                if "oauth2.googleapis.com/token" in url:
+                    return _Resp(json.dumps({"access_token": "ya29.valid_tok", "expires_in": 3600}).encode("utf-8"))
+                raise urllib.error.HTTPError(url, 403, "Forbidden", {}, io.BytesIO(b""))  # type: ignore[arg-type]
+
+            with mock.patch("urllib.request.urlopen", side_effect=perm_403):
+                with mock.patch.dict(os.environ, {"AGY_ADC_AUTH": "1"}):
+                    snap_ok = await probe.collect(force=True)
+            self.assertTrue(snap_ok.adc_ok)
+            self.assertIsNone(snap_ok.adc_error)
+            self.assertEqual(snap_ok.adc_project_id, "faiz-proj")
+
+            # 3. _resolve_adc_project_identity caches gcloud project display name for 24h
+            with mock.patch("shutil.which", return_value="/usr/local/bin/gcloud"), mock.patch(
+                "faiz_dash.collectors.cloud_probe.run_exec",
+                return_value=CommandResult(returncode=0, stdout="ADK Demo Agent\n", stderr=""),
+            ) as exec_mock:
+                probe2 = CloudProbe(
+                    FakeDriveGateway(status_payload=None),
+                    gcloud_bin="gcloud",
+                    gcp_project="gcp-compute-demo",
+                    backoff_path=cache_dir / "cloud_backoff.json",
+                    cache_dir=cache_dir,
+                    adc_path=adc_file,
+                )
+                pid, pname = await probe2._resolve_adc_project_identity({"quota_project_id": "adk-demo-project"})
+                self.assertEqual((pid, pname), ("adk-demo-project", "ADK Demo Agent"))
+                self.assertEqual(exec_mock.call_count, 1)
+                # Second call uses cached .gcp_adc_project_name.json without shelling out
+                pid2, pname2 = await probe2._resolve_adc_project_identity({"quota_project_id": "adk-demo-project"})
+                self.assertEqual((pid2, pname2), ("adk-demo-project", "ADK Demo Agent"))
+                self.assertEqual(exec_mock.call_count, 1)
 
 
 if __name__ == "__main__":
