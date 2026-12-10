@@ -337,6 +337,94 @@ class TestInspectReport(unittest.TestCase):
             self.assertIn("| GCP | 400.0k | 2.00M |", md)
             self.assertIn("| Legacy | 0 | 50.0k |", md)
 
+    def test_opencode_pilot_reporting_and_redaction(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            hb_dir = cache / "heartbeats"
+            hb_dir.mkdir(parents=True)
+            now_ep = 1_800_000_000
+            (cache / "quota_opencode_pilot.json").write_text(
+                json.dumps(
+                    {
+                        "pool": "ultra_3p_pilot",
+                        "runs": 3,
+                        "successful_runs": 2,
+                        "total_input_tokens": 18_500,
+                        "total_output_tokens": 920,
+                        "recent_request_timestamps": [float(now_ep - 10)],
+                        "last_model": "google-ai-plan/gemini-4-hydrogen",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (hb_dir / "opencode-worker.json").write_text(
+                json.dumps(
+                    {
+                        "component": "opencode-worker",
+                        "status": "AUTH_EXPIRED_DPOP",
+                        "advisory": "PILOT_REVIEW_DUE",
+                        "action_required": "opencode auth login",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            store = StateStore(cache_dir=cache)
+            payload = collect_inspect_payload(
+                store,
+                telemetry_db=cache / "none.db",
+                telemetry_script=cache / "none.py",
+                now_epoch=float(now_ep),
+            )
+            assert payload["opencode_pilot"] is not None
+            self.assertEqual(payload["opencode_pilot"]["runs"], 3)
+            self.assertEqual(payload["opencode_pilot"]["worker_status"], "AUTH_EXPIRED_DPOP")
+            md = format_inspect_output(payload, as_json=False)
+            self.assertIn("OpenCode 3P (`ultra_3p_pilot`): `AUTH_EXPIRED_DPOP` | Runs: `2/3`", md)
+            self.assertIn("`google-ai-plan/gemini-4-hydrogen`", md)
+            self.assertIn("Advisory: `PILOT_REVIEW_DUE`", md)
+
+    def test_gflow_quota_reporting_and_circuit_state(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            now_ep = 1_800_000_000  # 2027-01-15T08:00:00Z
+            now_dt = time.gmtime(now_ep)
+            today_str = f"{now_dt.tm_year:04d}-{now_dt.tm_mon:02d}-{now_dt.tm_mday:02d}"
+            ym_str = f"{now_dt.tm_year:04d}-{now_dt.tm_mon:02d}"
+            (cache / "quota_gflow.json").write_text(
+                json.dumps(
+                    {
+                        "schema_version": "gflow.quota.v1",
+                        "daily_date_utc": today_str,
+                        "daily_limit": 50,
+                        "daily_spent": 24,
+                        "monthly_ym_utc": ym_str,
+                        "monthly_limit": 25000,
+                        "monthly_spent": 120,
+                        "consecutive_ui_failures": 2,
+                        "circuit_open": True,
+                        "last_error_code": "GFLOW_UI_DRIFT",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            store = StateStore(cache_dir=cache)
+            payload = collect_inspect_payload(
+                store,
+                telemetry_db=cache / "none.db",
+                telemetry_script=cache / "none.py",
+                now_epoch=float(now_ep),
+            )
+            assert payload["gflow_quota"] is not None
+            self.assertEqual(payload["gflow_quota"]["daily_spent"], 24)
+            self.assertEqual(payload["gflow_quota"]["daily_remaining"], 26)
+            self.assertEqual(payload["gflow_quota"]["monthly_spent"], 120)
+            self.assertTrue(payload["gflow_quota"]["circuit_open"])
+            md = format_inspect_output(payload, as_json=False)
+            self.assertIn(
+                "Google Flow L2 (`ultra_flow_credits`): `TRIPPED (GFLOW_UI_DRIFT)` | Daily: `24/50` | Monthly: `120/25000`",
+                md,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

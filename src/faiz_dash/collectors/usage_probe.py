@@ -794,3 +794,98 @@ class UsageProbe:
             error=error,
             stale=stale,
         )
+
+
+def read_opencode_shadow_summary(
+    cache_dir: Optional[Path] = None,
+    *,
+    now_epoch: Optional[float] = None,
+) -> Optional[dict[str, Any]]:
+    """Read Zone A OpenCode Ultra 3P shadow ledger & worker heartbeat (zero-cost read-only)."""
+    root = cache_dir or DEFAULT_CACHE_DIR
+    quota_path = root / "quota_opencode_pilot.json"
+    hb_path = root / "heartbeats" / "opencode-worker.json"
+    if not quota_path.exists() and not hb_path.exists():
+        return None
+    now_ts = time.time() if now_epoch is None else float(now_epoch)
+    out: dict[str, Any] = {"pool": "ultra_3p_pilot"}
+    if quota_path.exists():
+        try:
+            qdata = json.loads(quota_path.read_text(encoding="utf-8"))
+            if isinstance(qdata, dict):
+                recent = [
+                    float(t)
+                    for t in (qdata.get("recent_request_timestamps") or [])
+                    if isinstance(t, (int, float)) and now_ts - float(t) <= 60.0
+                ]
+                out.update(
+                    {
+                        "runs": int(qdata.get("runs") or 0),
+                        "successful_runs": int(qdata.get("successful_runs") or 0),
+                        "total_input_tokens": int(qdata.get("total_input_tokens") or 0),
+                        "total_output_tokens": int(qdata.get("total_output_tokens") or 0),
+                        "total_reasoning_tokens": int(qdata.get("total_reasoning_tokens") or 0),
+                        "rpm_60s": len(recent),
+                        "last_model": str(qdata.get("last_model") or ""),
+                        "last_run_at": float(qdata.get("last_run_at") or 0.0),
+                        "dpop_verified_at": float(qdata.get("dpop_verified_at") or 0.0),
+                        "by_model": qdata.get("by_model") if isinstance(qdata.get("by_model"), dict) else {},
+                    }
+                )
+        except Exception:
+            pass
+    if hb_path.exists():
+        try:
+            hb = json.loads(hb_path.read_text(encoding="utf-8"))
+            if isinstance(hb, dict):
+                out["worker_status"] = str(hb.get("status") or "UNKNOWN")
+                if hb.get("advisory"):
+                    out["advisory"] = str(hb["advisory"])
+                if hb.get("action_required"):
+                    out["action_required"] = str(hb["action_required"])
+                if hb.get("retry_after_ts") is not None:
+                    out["retry_after_ts"] = float(hb["retry_after_ts"])
+        except Exception:
+            pass
+    return out if len(out) > 1 else None
+
+
+def read_gflow_quota_summary(
+    cache_dir: Optional[Path] = None,
+    *,
+    now_epoch: Optional[float] = None,
+) -> Optional[dict[str, Any]]:
+    """Read Google Flow Ultra L2 local quota & circuit breaker ledger (zero-cost read-only)."""
+    root = cache_dir or DEFAULT_CACHE_DIR
+    quota_path = root / "quota_gflow.json"
+    if not quota_path.exists():
+        return None
+    try:
+        qdata = json.loads(quota_path.read_text(encoding="utf-8"))
+        if not isinstance(qdata, dict):
+            return None
+    except Exception:
+        return None
+
+    now_dt = datetime.fromtimestamp(time.time() if now_epoch is None else float(now_epoch), tz=timezone.utc)
+    today_utc = now_dt.strftime("%Y-%m-%d")
+    ym_utc = now_dt.strftime("%Y-%m")
+    daily_limit = int(qdata.get("daily_limit") or 50)
+    monthly_limit = int(qdata.get("monthly_limit") or 25000)
+    daily_spent = int(qdata.get("daily_spent") or 0) if str(qdata.get("daily_date_utc") or "") == today_utc else 0
+    monthly_spent = int(qdata.get("monthly_spent") or 0) if str(qdata.get("monthly_ym_utc") or "") == ym_utc else 0
+
+    return {
+        "pool": "ultra_flow_credits",
+        "daily_date_utc": today_utc,
+        "daily_spent": daily_spent,
+        "daily_limit": daily_limit,
+        "daily_remaining": max(0, daily_limit - daily_spent),
+        "monthly_ym_utc": ym_utc,
+        "monthly_spent": monthly_spent,
+        "monthly_limit": monthly_limit,
+        "monthly_remaining": max(0, monthly_limit - monthly_spent),
+        "consecutive_ui_failures": int(qdata.get("consecutive_ui_failures") or 0),
+        "circuit_open": bool(qdata.get("circuit_open")),
+        "last_error_code": str(qdata.get("last_error_code") or ""),
+    }

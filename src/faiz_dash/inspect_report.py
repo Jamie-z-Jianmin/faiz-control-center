@@ -10,6 +10,7 @@ import sqlite3
 import time
 from typing import Any, Optional
 
+from .collectors.usage_probe import read_gflow_quota_summary, read_opencode_shadow_summary
 from .models import sanitize_for_json
 from .store import (
     WINDOW_5H_SECONDS,
@@ -271,6 +272,12 @@ def collect_inspect_payload(
             script_path=telemetry_script,
         ),
         "agy_radar": read_agy_radar_state(active_store.cache_dir),
+        "opencode_pilot": sanitize_for_json(
+            read_opencode_shadow_summary(active_store.cache_dir, now_epoch=now_ts)
+        ),
+        "gflow_quota": sanitize_for_json(
+            read_gflow_quota_summary(active_store.cache_dir, now_epoch=now_ts)
+        ),
     }
 
 
@@ -577,6 +584,37 @@ def _render_telemetry_section(
     return lines
 
 
+def _render_opencode_pilot_line(opencode_pilot: Optional[dict[str, Any]]) -> list[str]:
+    if not isinstance(opencode_pilot, dict):
+        return []
+    status = str(opencode_pilot.get("worker_status") or "IDLE")
+    runs = int(opencode_pilot.get("runs") or 0)
+    ok_runs = int(opencode_pilot.get("successful_runs") or 0)
+    in_t = _format_tokens(int(opencode_pilot.get("total_input_tokens") or 0))
+    out_t = _format_tokens(int(opencode_pilot.get("total_output_tokens") or 0))
+    last_m = str(opencode_pilot.get("last_model") or "--")
+    adv = str(opencode_pilot.get("advisory") or "").strip()
+    adv_part = f" | Advisory: `{adv}`" if adv else ""
+    return [
+        f"- OpenCode 3P (`ultra_3p_pilot`): `{status}` | Runs: `{ok_runs}/{runs}` | Tokens: `in={in_t} out={out_t}` | Last: `{last_m}`{adv_part}"
+    ]
+
+
+def _render_gflow_quota_line(gflow_quota: Optional[dict[str, Any]]) -> list[str]:
+    if not isinstance(gflow_quota, dict):
+        return []
+    d_spent = int(gflow_quota.get("daily_spent") or 0)
+    d_lim = int(gflow_quota.get("daily_limit") or 50)
+    m_spent = int(gflow_quota.get("monthly_spent") or 0)
+    m_lim = int(gflow_quota.get("monthly_limit") or 25000)
+    circuit_open = bool(gflow_quota.get("circuit_open"))
+    err = str(gflow_quota.get("last_error_code") or "").strip()
+    state_txt = f"TRIPPED ({err or 'GFLOW_UI_DRIFT'})" if circuit_open else "READY"
+    return [
+        f"- Google Flow L2 (`ultra_flow_credits`): `{state_txt}` | Daily: `{d_spent}/{d_lim}` | Monthly: `{m_spent}/{m_lim}`"
+    ]
+
+
 def render_inspect_markdown(payload: dict[str, Any]) -> str:
     """Format an inspect payload into a compact Markdown report for in-chat bubble output."""
     ages = payload.get("cache_ages_sec") or {}
@@ -584,6 +622,8 @@ def render_inspect_markdown(payload: dict[str, Any]) -> str:
         "## Faiz Control Center Diagnostic",
         "",
         *_render_quota_section(payload.get("quota"), ages.get("usage"), cloud=payload.get("cloud")),
+        *_render_opencode_pilot_line(payload.get("opencode_pilot")),
+        *_render_gflow_quota_line(payload.get("gflow_quota")),
         "",
         *_render_cloud_section(
             payload.get("cloud"),

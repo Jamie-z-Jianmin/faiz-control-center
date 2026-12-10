@@ -1979,7 +1979,12 @@ unset JQ_COMPACT JQ_MAIN JQ_BODY JQ_TAIL
 
 _bus_enabled="${FAIZ_BUS_ENABLED_FILE:-$HOME/.agents/tasks-bridge/bus_enabled}"
 _bus_hb="${FAIZ_BUS_HEARTBEAT_FILE:-$HOME/.agents/cache/heartbeats/gt-sentinel.json}"
+_bus_bridge_hb="${FAIZ_BRIDGE_HEARTBEAT_FILE:-$HOME/.agents/cache/heartbeats/a2a-bridge.json}"
+_oc_hb="${FAIZ_OPENCODE_HEARTBEAT_FILE:-$HOME/.agents/cache/heartbeats/opencode-worker.json}"
 _bus_down_msg=""
+_bus_auth_msg=""
+_oc_3p_tag=""
+_oc_3p_msg=""
 if [ -e "$_bus_enabled" ]; then
     if [ ! -e "$_bus_hb" ]; then
         _bus_down_msg="gt-sentinel heartbeat missing — run ~/.agents/bin/a2a-up"
@@ -1987,11 +1992,39 @@ if [ -e "$_bus_enabled" ]; then
         _hb_mt=$(_file_mtime "$_bus_hb")
         if [ "${_hb_mt:-0}" -le 0 ] 2>/dev/null || [ "$((now_ts - _hb_mt))" -gt 120 ] 2>/dev/null; then
             _bus_down_msg="gt-sentinel heartbeat stale (>120s) — run ~/.agents/bin/a2a-up"
+        elif grep -q '"advisory":[[:space:]]*"DRIVE_AUTH_REQUIRED"' "$_bus_hb" 2>/dev/null; then
+            _bus_auth_msg="gt-sentinel missing Drive OAuth — check ~/.agents/tasks-bridge/logs/gt-sentinel.log"
+        fi
+    fi
+    if [ -z "$_bus_down_msg" ] && [ -n "$_bus_bridge_hb" ] && [ "$_bus_bridge_hb" != "none" ]; then
+        if [ ! -e "$_bus_bridge_hb" ]; then
+            _bus_down_msg="a2a-bridge heartbeat missing — run ~/.agents/bin/a2a-up"
+        else
+            _bhb_mt=$(_file_mtime "$_bus_bridge_hb")
+            if [ "${_bhb_mt:-0}" -le 0 ] 2>/dev/null || [ "$((now_ts - _bhb_mt))" -gt 120 ] 2>/dev/null; then
+                _bus_down_msg="a2a-bridge heartbeat stale (>120s) — run ~/.agents/bin/a2a-up"
+            fi
         fi
     fi
 fi
 
-if [ -f "$CACHE_DIR/agy_radar.alert" ] || [ -n "$_bus_down_msg" ]; then
+if [ -s "$_oc_hb" ]; then
+    if grep -q '"status":[[:space:]]*"AUTH_EXPIRED_DPOP"' "$_oc_hb" 2>/dev/null; then
+        _oc_3p_tag="[3P-DPOP-EXP]"
+        _oc_3p_msg="OpenCode DPoP expired — run opencode auth login"
+    elif grep -q '"status":[[:space:]]*"COOLDOWN_429"' "$_oc_hb" 2>/dev/null; then
+        _oc_mt=$(_file_mtime "$_oc_hb")
+        if [ "${_oc_mt:-0}" -gt 0 ] 2>/dev/null && [ "$((now_ts - _oc_mt))" -le 180 ] 2>/dev/null; then
+            _oc_3p_tag="[3P-429]"
+            _oc_3p_msg="OpenCode 3P cooling down (429 burst limit)"
+        fi
+    elif grep -q '"advisory":[[:space:]]*"PILOT_REVIEW_DUE"' "$_oc_hb" 2>/dev/null; then
+        _oc_3p_tag="[3P-PILOT-DUE]"
+        _oc_3p_msg="OpenCode Ultra 3P pilot past 2027-01-09 — verify ToS profile"
+    fi
+fi
+
+if [ -f "$CACHE_DIR/agy_radar.alert" ] || [ -n "$_bus_down_msg" ] || [ -n "$_bus_auth_msg" ] || [ -n "$_oc_3p_msg" ]; then
     if [ -n "$t_path" ] && [ -s "$t_path" ]; then
         if [ "$t_sz" -gt 0 ] 2>/dev/null && [ "$t_sz" -le 32768 ] 2>/dev/null; then
             "$JQ_BIN" "${jq_args[@]}" --rawfile raw_t_txt "$t_path" "$JQ_FILTER"
@@ -2006,6 +2039,8 @@ if [ -f "$CACHE_DIR/agy_radar.alert" ] || [ -n "$_bus_down_msg" ]; then
         [ -n "$_radar_msg" ] && printf '\n\033[1;31m[AGY RADAR]\033[0m %s\n' "$_radar_msg"
     fi
     [ -n "$_bus_down_msg" ] && printf '\n\033[1;31m[BUS-DOWN]\033[0m %s\n' "$_bus_down_msg"
+    [ -n "$_bus_auth_msg" ] && printf '\n\033[1;33m[GT-AUTH-REQ]\033[0m %s\n' "$_bus_auth_msg"
+    [ -n "$_oc_3p_msg" ] && printf '\n\033[1;33m%s\033[0m %s\n' "$_oc_3p_tag" "$_oc_3p_msg"
     exit 0
 fi
 
