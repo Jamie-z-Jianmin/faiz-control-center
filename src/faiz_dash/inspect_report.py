@@ -606,7 +606,7 @@ def _render_gflow_quota_line(gflow_quota: Optional[dict[str, Any]]) -> list[str]
     d_spent = int(gflow_quota.get("daily_spent") or 0)
     d_lim = int(gflow_quota.get("daily_limit") or 50)
     m_spent = int(gflow_quota.get("monthly_spent") or 0)
-    m_lim = int(gflow_quota.get("monthly_limit") or 25000)
+    m_lim = int(gflow_quota.get("monthly_limit") or 10000)
     circuit_open = bool(gflow_quota.get("circuit_open"))
     err = str(gflow_quota.get("last_error_code") or "").strip()
     state_txt = f"TRIPPED ({err or 'GFLOW_UI_DRIFT'})" if circuit_open else "READY"

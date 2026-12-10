@@ -871,7 +871,7 @@ def read_gflow_quota_summary(
     today_utc = now_dt.strftime("%Y-%m-%d")
     ym_utc = now_dt.strftime("%Y-%m")
     daily_limit = int(qdata.get("daily_limit") or 50)
-    monthly_limit = int(qdata.get("monthly_limit") or 25000)
+    monthly_limit = int(qdata.get("monthly_limit") or 10000)
     daily_spent = int(qdata.get("daily_spent") or 0) if str(qdata.get("daily_date_utc") or "") == today_utc else 0
     monthly_spent = int(qdata.get("monthly_spent") or 0) if str(qdata.get("monthly_ym_utc") or "") == ym_utc else 0
 

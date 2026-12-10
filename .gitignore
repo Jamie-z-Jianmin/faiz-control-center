@@ -16,3 +16,4 @@ venv/
 htmlcov/
 tmp/
 .release-privacy-patterns*
+uv.lock
