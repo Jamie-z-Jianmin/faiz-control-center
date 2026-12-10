@@ -49,7 +49,7 @@ def _resolve_statusline_script() -> Path:
 
 STATUSLINE_SCRIPT = _resolve_statusline_script()
 PREVIEW_SCENARIOS: tuple[str, ...] = ("live", "normal", "limits", "gcp", "new_session")
-PREVIEW_WIDTHS: tuple[int | str, ...] = ("auto", 58, 91, 168)
+PREVIEW_WIDTHS: tuple[int | str, ...] = ("auto", 58, 91, 168, 40)
 
 I18N: dict[str, dict[str, Any]] = {
     "en": {

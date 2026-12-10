@@ -15,13 +15,13 @@
 ## 核心特性
 
 - **零延迟原生 `stdin` 配额快路径 + PTY `/usage` 双重保障（`GEMINI MODELS` + `CLAUDE AND GPT MODELS`）**：当 `agy` 通过 `stdin.quota` 注入实时配额时直接零开销解析 `remaining_fraction` 与 `reset_in_seconds`（自动将后台 PTY 轮询冷却拉长至 `600s`，仅用于补充 1h/24h 全域消耗）；否则无缝回退至隔离 PTY 探针（活跃 `20s` / 空闲 `180s`，带 `flock` 与动态尾帧收敛）。内置 `stdin.terminal_width` 优先识别、`reset_at_epoch + 60s` 过期自动重设与 `weekly == 0` 耦合归零保护。
-- **`<80ms` 纯 Bash + `jq` 热路径渲染**：永不阻塞输入提示符。采用统一**深石板蓝**默认视觉与全宽度自适应矩阵：第 4 栏垂直对齐 `Gemini + Claude` 双配额的 **`2×4` 全宽注水铺满矩阵**覆盖宽/超宽屏（`>=155` 列，无上限铺满）与中屏分屏（`86–154` 列，完整保留两位小数与 `Speed` 标签，并在新开会话自动补齐 `Cache --` / `Speed --` 对称占位），窄屏分屏（`46–85` 列）自动收紧为 **5 行 `4×2` 石板蓝线框 `[ ... ]` 胶囊**，并支持 `Apple_Terminal` 16 色降级与无云端配置零噪音隐藏。
+- **`<80ms` 纯 Bash + `jq` 热路径渲染**：永不阻塞输入提示符。采用统一**深石板蓝**默认视觉与全宽度自适应矩阵：第 4 栏垂直对齐 `Gemini + Claude` 双配额的 **`2×4` 全宽注水铺满矩阵**覆盖宽/超宽屏（`>=155` 列，无上限铺满）与中屏分屏（`86–154` 列，完整保留两位小数与 `Speed` 标签，并在新开会话自动补齐 `Cache --` / `Speed --` 对称占位），窄屏分屏与手机端（`36–85` 列）自动收紧为**防粘连 5 行 `4×2` 石板蓝线框 `[ ... ]` 胶囊**（`<46` 列锁定 `36c` 固定双栏并启用 `L1/L2/L3` 零飘移紧缩与右侧安全留白），并支持 `Apple_Terminal` 16 色降级与无云端配置零噪音隐藏。
 - **Prompt Cache 命中率与实时输出速率 (`t/s`)**：仅增量读取当前会话 `transcript.jsonl` 尾行（未落盘前自动以 `stdin.context_window.current_usage` 兜底计算 Cache %），实时呈现缓存命中率、3m/4m TTL 冷却预警与真实输出速度 (`t/s`)。
 - **零常驻挤压的双通道检视与配额步速预测**：
   - **会话内气泡式诊断（`/faiz-dash` / `faiz-dash inspect`）**：不占用终端列宽，输出配额分组与重置倒计时、**配额燃烧步速与耗尽预测（`Pace / Forecast`）**、24 小时各模型 Token Burn、Cloud/Drive 退避与 `colab_source` / `colab_gpu` / `drive_backend` 遥测、Mailbox 队列核验与只读 APM 遥测摘要。
   - **一键环境体检（`faiz-dash doctor`）**：检测 Python 运行时、依赖包、`bash`/`jq`、TrueColor 支持、Nerd Font 胶囊字形（` ● `）、`statusline.sh` 权限、`agy settings.json` 接线与缓存健康度（支持 `--markdown` 隐私脱敏输出与 `--json`）。
   - **Rex 按需右侧边栏（`faiz-dash side`）**：在 Rex 内一键开关右侧 28% 宽度实时看板（`--focus=false` 不抢焦点，并在 `QuotaPanel` 内显示精简 `Pace:` 提示；按 `q` 或再次执行 `faiz-dash side` 关闭），默认关闭启动自动 Dock（`faiz-dash off`）。
-- **中英双语设置工作室（`faiz-dash config`）**：交互式配置 8 个信息模块、5 种视觉风格（`capsule` / `powerline` / `pill` / `ghost` / `minimal`）、5 套主题配色（`google` / `nord` / `tokyo_night` / `catppuccin` / `custom`）、**按胶囊独立覆盖配色（`capsule_colors` / `--capsule-color`，独立支持 `claude` 与 `gcp`）**、行统一配色（`row_colors`）、`ring`/`bar` 指示器、配额精度（`exact` 2 位 / `1dp` / `int`）、启动开关及 Rex 分屏比例；预览区支持按 `p` 切换独立测试场景（实时 / 正常 / 告警 / GCP / 新话，隔离沙箱不污染真实缓存）与按 `w` 切换目标列宽（自动 / `58c` / `91c` / `168c`）。
+- **中英双语设置工作室（`faiz-dash config`）**：交互式配置 8 个信息模块、5 种视觉风格（`capsule` / `powerline` / `pill` / `ghost` / `minimal`）、5 套主题配色（`google` / `nord` / `tokyo_night` / `catppuccin` / `custom`）、**按胶囊独立覆盖配色（`capsule_colors` / `--capsule-color`，独立支持 `claude` 与 `gcp`）**、行统一配色（`row_colors`）、`ring`/`bar` 指示器、配额精度（`exact` 2 位 / `1dp` / `int`）、启动开关及 Rex 分屏比例；预览区支持按 `p` 切换独立测试场景（实时 / 正常 / 告警 / GCP / 新话，隔离沙箱不污染真实缓存）与按 `w` 切换目标列宽（自动 / `58c` / `91c` / `168c` / `40c`）。
 - **双平面云算力、双通道隔离 GCP 60s 速率与异步队列扩展**：将 `google-colab-cli`（`colab --auth=adc`）控制平面（实时会话、GPU 型号、`CU:` 算力单元余额）与 Drive 数据平面解耦，支持 `gdrive` CLI 与 `rclone` 双后端自动优选（`FAIZ_DRIVE_BACKEND=auto|gdrive|rclone`）；集成 Compute Engine REST API 直连与 GCE Spot 运行时长监控（`Spot(2h00m)`）、**`faiz` / `faiz gcp` 双通道隔离监控**（`AGY_ADC_AUTH=1` 下完全跳过订阅 PTY 探测并隐藏 Gemini/Claude 胶囊，第 4 列专职展示多进程 60s `GCP <TPM>·<RPM>r · <N>p` / `GCP !ADC` 与 GCP 通道 1h/24h 归因消耗 `<proj_short|GCPΣ> <1h>/<24h>`）、Drive 水位（含持久指数退避）与产物防假完成核验。
 
 ---
@@ -149,4 +149,4 @@ faiz-dash config          # 打开支持多场景 (p) 与多宽度 (w) 实时预
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
 
-[GitHub Actions CI](.github/workflows/ci.yml) 在 Ubuntu 与 macOS 上自动校验 Shell 语法、`styles.tcss` 打包完整性以及全部 72 项单元与 Textual Pilot 集成测试。采用 [MIT License](LICENSE) 开源。
+[GitHub Actions CI](.github/workflows/ci.yml) 在 Ubuntu 与 macOS 上自动校验 Shell 语法、`styles.tcss` 打包完整性以及全部 79 项单元与 Textual Pilot 集成测试。采用 [MIT License](LICENSE) 开源。
