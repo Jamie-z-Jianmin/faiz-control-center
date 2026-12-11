@@ -15,14 +15,14 @@ English | [简体中文](README.zh-CN.md)
 ## Highlights
 
 - **Zero-Latency Native `stdin` Quota Fast-Path + PTY `/usage` Fallback (`GEMINI MODELS` + `CLAUDE AND GPT MODELS`)**: Directly consumes native `agy` `stdin.quota` (`gemini-5h`, `gemini-weekly`, `3p-5h`, `3p-weekly`, `reset_in_seconds`) with zero PTY overhead when present (extending PTY background cooldown to `600s` for global burn/account metadata), and seamlessly falls back to the `flock`-guarded isolated PTY `/usage` probe (`20s` active / `180s` idle) when absent. Includes `stdin.terminal_width` priority over stale `$COLUMNS`, `reset_at_epoch + 60s` expiry auto-reset, and `weekly == 0` coupling so exhausted pools never misreport `100%` 5h capacity.
-- **Sub-80ms Pure Bash + `jq` StatusLine**: Never blocks prompt rendering. Features a unified **deep slate-blue** palette with a responsive matrix: Col-4 stacked `Gemini + Claude` **`2×4` full-width water-fill** across wide/ultrawide (`>=155` cols, uncapped) and split panes (`86–154` cols, preserving exact 2-decimal precision, `Speed` label, and symmetrical `Cache --` / `Speed --` new-session placeholders), tight anti-adhesion **5-line `4×2` slate-blue `[ ... ]` outline** (`36–85` cols, locking `36c` fixed dual-column width with `L1/L2/L3` zero-drift compaction below `46` cols and CoreText safety gutter), plus `Apple_Terminal` 16-color fallback and zero-noise cloud hiding.
+- **Sub-80ms Pure Bash + `jq` StatusLine**: Never blocks prompt rendering. Features a unified **deep slate-blue** palette with 6 visual styles (including full-width **`outline`** `[ ... ]` and frosted **`capsule`**) plus an independent **`narrow_style`** (`auto` | `outline` | `capsule`) override. Renders Col-4 stacked `Gemini + Claude` **`2×4` full-width water-fill** across wide/ultrawide (`>=155` cols, uncapped) and medium splits (`86–154` cols, with gentle 4-level compaction preserving bars and full labels cleanly across `120–132c`), and pairs split/mobile widths (`36–85` cols, keeping `80c` half-screen in rich `4×2` outline and locking `36c` fixed dual-column width below `46` cols) cleanly as `[Context, Gemini/GCP]` / `[Speed, Claude/GCP Burn]` over `[Cache, Colab]` / `[Session, GCE]`, with `Apple_Terminal` 16-color fallback and zero-noise cloud hiding.
 - **Prompt Cache Hit & Live Token Speed (`t/s`)**: Reads only the trailing tail of the active session `transcript.jsonl` (with `stdin.context_window.current_usage` fallback before transcript flush) to surface Cache Hit %, 3m/4m TTL cooldown alerts, and real-time output generation speed (`t/s`).
 - **Zero-Clutter On-Demand Inspection & Quota Pace Forecast**:
-  - **In-chat Diagnostic Bubble (`/faiz-dash` / `faiz-dash inspect`)**: Outputs a clean Markdown summary of all quota buckets, reset countdowns, **burn Pace & Run-Out Forecast** (`Pace / Forecast` vs elapsed 5h/weekly window timeline), 24h per-model token burn, cloud/drive backoff & `colab_source` / `colab_gpu` / `drive_backend` telemetry, mailbox items, and read-only APM telemetry without occupying terminal width.
+  - **In-chat Diagnostic Bubble (`/faiz-dash` / `faiz-dash inspect`)**: Outputs a clean Markdown summary of all quota buckets, reset countdowns, **burn Pace & Run-Out Forecast** (`Pace / Forecast` vs elapsed 5h/weekly window timeline), 24h per-model token burn, **OpenCode 3P pool & Google Flow L2 quota telemetry**, cloud/drive backoff & `colab_source` / `colab_gpu` / `drive_backend` telemetry, mailbox items, and read-only APM telemetry without occupying terminal width.
   - **Environment Health Check (`faiz-dash doctor`)**: Verifies Python runtime/packages, `bash`/`jq`, terminal TrueColor, Nerd Font capsule glyphs (` ● `), `statusline.sh` permissions, `agy settings.json` wiring, and snapshot cache ages (supports `--markdown` privacy-masked output & `--json`).
   - **On-Demand Rex Sidebar (`faiz-dash side`)**: Toggles a 28% vertical Textual sidebar in Rex (`--focus=false`) on demand (`q` or `faiz-dash side` to dismiss), with compact `Pace:` indicators inside `QuotaPanel`. Defaults to no permanent dock (`faiz-dash off`).
-- **Bilingual Settings Studio (`faiz-dash config`)**: Interactive `en`/`zh` Textual config editor with 5 visual styles (`capsule`, `powerline`, `pill`, `ghost`, `minimal`), 5 themes (`google`, `nord`, `tokyo_night`, `catppuccin`, `custom`), **per-capsule color overrides (`capsule_colors`)** (`blue`, `green`, `yellow`, `red`, `slate`, `muted`, `auto`, supporting `claude` and `gcp` independently), row uniform palettes, `ring`/`bar` indicators, quota precision (`exact` 2dp / `1dp` / `int`), Rex split ratios, and live preview with **isolated scenario (`p`: Live / Normal / Limits / GCP / New) & width (`w`: Auto / 58c / 91c / 168c / 40c) cycling**.
-- **Dual-Plane Cloud, Isolated GCP 60s Rate & Worker Swarm Extension**: Decouples the `google-colab-cli` (`colab --auth=adc`) Control Plane (active sessions, GPU hardware, `CU:` compute-unit balance badge) from the Drive Data Plane, backed by an auto-selected `gdrive` CLI + `rclone` Drive gateway (`FAIZ_DRIVE_BACKEND=auto|gdrive|rclone`), direct Compute Engine REST API ADC GCE Spot monitoring (`Spot(2h00m)` uptime), **mode-isolated GCP ADC telemetry** (`AGY_ADC_AUTH=1` skips Subscription PTY probes and replaces Gemini/Claude quotas in StatusLine Col 4 with multi-process 60s `GCP <TPM>·<RPM>r · <N>p` / `GCP !ADC` over channel-attributed 1h/24h GCP burn `<proj_short|GCPΣ> <1h>/<24h>`), persistent exponential rate-limit backoff, and async mailbox job verification.
+- **Bilingual Settings Studio (`faiz-dash config`)**: Interactive `en`/`zh` Textual config editor supporting **9 modules** (`gce` enabled by default, `mailbox` opt-in), **6 visual styles** (`capsule`, `outline`, `ghost`, `powerline`, `pill`, `minimal`), **`narrow_style`** (`auto`, `outline`, `capsule`), 5 themes (`google`, `nord`, `tokyo_night`, `catppuccin`, `custom`), **per-capsule color overrides (`capsule_colors`)** (`blue`, `green`, `yellow`, `red`, `slate`, `muted`, `auto`, supporting `gce`, `claude`, and `gcp` independently), row uniform palettes, `ring`/`bar` indicators, quota precision (`exact` 2dp / `1dp` / `int`), Rex split ratios, and live preview with **isolated scenario (`p`: Live / Normal / Limits / GCP / New) & width (`w`: Auto / 58c / 91c / 168c / 40c) cycling**.
+- **Dual-Plane Cloud, Standalone GCE Pill, Isolated GCP 60s Rate & Worker Swarm Extension**: Decouples the `google-colab-cli` (`colab --auth=adc`) Control Plane (active sessions, GPU hardware, `CU:` compute-unit balance badge) and the standalone **GCE Spot / VM** capsule (`○ GCE Idle` / `▲ GCE 1·Spot(2h00m)` via Compute Engine REST API) from the Drive Data Plane, backed by an auto-selected `gdrive` CLI + `rclone` Drive gateway (`FAIZ_DRIVE_BACKEND=auto|gdrive|rclone`), **mode-isolated GCP ADC telemetry** (`AGY_ADC_AUTH=1` skips Subscription PTY probes and replaces Gemini/Claude quotas in StatusLine Col 4 with multi-process 60s `GCP <TPM>·<RPM>r · <N>p` / `GCP !ADC` over channel-attributed 1h/24h GCP burn `<proj_short|GCPΣ> <1h>/<24h>`), persistent exponential rate-limit backoff, and opt-in async mailbox job verification (`modules.mailbox: true`).
 
 ---
 
@@ -117,7 +117,7 @@ faiz-dash config          # Open interactive settings TUI with scenario (p) & wi
 | `faiz-dash doctor [--markdown] [--json]` | Run 9-point environment & installation health check (TrueColor, Nerd Font glyphs, `settings.json`, caches) |
 | `faiz-dash side` | Toggle on-demand right-split Textual sidebar inside Rex (`--focus=false`), or print native Terminal hint |
 | `faiz-dash dock` | Toggle on-demand bottom 3-column Dock inside Rex |
-| `faiz-dash config` | Launch interactive settings TUI (`p` cycle preview scenario, `w` cycle preview width; also supports CLI flags: `--style`, `--indicator`, `--density`, `--secondary`, `--theme`, `--lang`, `--quota-precision`, `--row-colors`, `--capsule-color <id>=<color>`, `--side-ratio`, `--auto-dock on\|off`, `--show`, `--reset`) |
+| `faiz-dash config` | Launch interactive settings TUI (`p` cycle preview scenario, `w` cycle preview width; also supports CLI flags: `--style outline\|capsule\|...`, `--narrow-style auto\|outline\|capsule`, `--indicator`, `--density`, `--secondary`, `--theme`, `--lang`, `--quota-precision`, `--row-colors`, `--capsule-color <id>=<color>`, `--enable/--disable gce\|mailbox\|...`, `--side-ratio`, `--auto-dock on\|off`, `--show`, `--reset`) |
 | `faiz-dash off` / `on` / `status` | Disable/enable startup auto-dock (`~/.agents/cache/dash_disabled`) and inspect cache ages |
 | `faiz-dash --once-json [--quota-only] [--no-pty]` | Run one-shot probe collection and emit combined JSON |
 | `faiz-dash --preset 1 \| 2` | Open full-terminal TUI directly in horizontal Dock (`1`) or vertical Sidebar (`2`) |
@@ -143,6 +143,7 @@ All settings live cleanly in `~/.agents/statusline_config.json` (zero config nee
 {
   "language": "en",
   "style": "capsule",
+  "narrow_style": "auto",
   "indicator": "ring",
   "density": "auto",
   "secondary_metric": "burn",
@@ -150,12 +151,16 @@ All settings live cleanly in `~/.agents/statusline_config.json` (zero config nee
   "color_mode": "row",
   "quota_precision": "exact",
   "row_colors": ["blue", "blue", "blue", "blue"],
+  "modules": {
+    "gce": true,
+    "mailbox": false
+  },
   "capsule_colors": {
     "context": "auto",
     "cache": "green",
     "claude": "yellow",
     "gcp": "blue",
-    "mailbox": "red"
+    "gce": "red"
   },
   "control_center": {
     "side_ratio": 28,
@@ -167,7 +172,7 @@ All settings live cleanly in `~/.agents/statusline_config.json` (zero config nee
 ### Enabling GCP 60s Rate / GCE Spot / Colab / Drive Monitoring (Optional)
 
 If your workflow runs on GCP Vertex AI (`AGY_ADC_AUTH=1`) or remote workers on Google Colab + Drive (`gdrive` CLI / `rclone`) + GCE Spot:
-1. **Mode-Isolated GCP 60s Rate, Channel Burn & GCE REST Fast-Path (`AGY_ADC_AUTH=1`)**: When `AGY_ADC_AUTH=1` is active, `statusline.sh` omits Subscription Gemini/Claude quota capsules and skips `agy usage --json` probes (`--no-pty`), dedicating Col 4 to multi-process 60-second `GCP <TPM>·<RPM>r · <N>p` (or `GCP !ADC` on OAuth failure) stacked over channel-attributed 1h/24h GCP burn (`<proj_short|GCPΣ> <1h>/<24h>` via `ch_map` + `gcp_win`), while `CloudProbe` queries Compute Engine's `aggregated/instances` REST API via ADC to display `GCE:<n>·Spot(<uptime>)` (even when Colab/Drive are unconfigured). Override thresholds via `FAIZ_GCP_TPM_WARN` (`1000000`), `FAIZ_GCP_TPM_ALERT` (`2000000`), `FAIZ_GCP_RPM_WARN` (`12`), `FAIZ_GCP_RPM_ALERT` (`20`), or `.cloud` in `statusline_config.json`.
+1. **Mode-Isolated GCP 60s Rate, Channel Burn & GCE REST Fast-Path (`AGY_ADC_AUTH=1`)**: When `AGY_ADC_AUTH=1` is active, `statusline.sh` omits Subscription Gemini/Claude quota capsules and skips `agy usage --json` probes (`--no-pty`), dedicating Col 4 to multi-process 60-second `GCP <TPM>·<RPM>r · <N>p` (or `GCP !ADC` on OAuth failure) stacked over channel-attributed 1h/24h GCP burn (`<proj_short|GCPΣ> <1h>/<24h>` via `ch_map` + `gcp_win`), while `CloudProbe` queries Compute Engine's `aggregated/instances` REST API via ADC to render the standalone `○ GCE Idle` / `▲ GCE 1·Spot(<uptime>)` capsule (even when Colab/Drive are unconfigured). Override thresholds via `FAIZ_GCP_TPM_WARN` (`1000000`), `FAIZ_GCP_TPM_ALERT` (`2000000`), `FAIZ_GCP_RPM_WARN` (`12`), `FAIZ_GCP_RPM_ALERT` (`20`), or `.cloud` in `statusline_config.json`.
 2. **Control Plane (`google-colab-cli`)**: Authenticate `colab --auth=adc` (via `~/.config/gcloud/application_default_credentials.json` or `~/.config/colab-cli`) to surface live `colab_sessions_count`, `colab_gpu`, `CU:` compute-unit balance (`colab_balance_cu` / `colab_usage_rate`), and `colab_source` (`colab_cli` vs `drive` fallback) independently of Drive rate limits.
 3. **Data Plane (`gdrive` CLI or `rclone`)**: Install `gdrive` CLI (auto-preferred when `FAIZ_DRIVE_BACKEND=auto`) or configure an `rclone` remote (e.g., `gdrive`) in `~/.config/rclone/rclone.conf`. Inspect output reports the active `drive_backend` (`gdrive` or `rclone`).
 4. Customize `"cloud"` paths in `~/.agents/statusline_config.json` or via environment variables (`FAIZ_GCP_PROJECT`, `FAIZ_DRIVE_BACKEND=auto|gdrive|rclone`, `FAIZ_RCLONE_REMOTE`, `FAIZ_COLAB_STATUS_PATH`, `FAIZ_MAILBOX_ROOT`, `FAIZ_PROJECTS_ROOT`).
@@ -181,7 +186,7 @@ If your workflow runs on GCP Vertex AI (`AGY_ADC_AUTH=1`) or remote workers on G
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
 
-GitHub Actions CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) verifies shell syntax, `styles.tcss` wheel packaging, and all 79 unit/integration/Textual Pilot tests across Ubuntu & macOS.
+GitHub Actions CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) verifies shell syntax, `styles.tcss` wheel packaging, and all 81 unit/integration/Textual Pilot tests across Ubuntu & macOS.
 
 ## License
 

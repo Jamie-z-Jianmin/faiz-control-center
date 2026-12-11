@@ -2521,7 +2521,7 @@ esac
 
             # 6. Split-screen 4x2 rich telemetry (78c/80c): unlocks full labels, 1dp/2dp precision, bars, 1h burn, CU, Done count, and project name
             cfg_file.write_text(
-                json.dumps({"style": "capsule", "narrow_style": "auto", "density": "auto", "line_gap": True, "cloud": {"gcp_project": "faiz-gpu-engine"}}),
+                json.dumps({"style": "capsule", "narrow_style": "auto", "density": "auto", "line_gap": True, "cloud": {"gcp_project": "demo-gpu-engine"}}),
                 encoding="utf-8",
             )
             u_rich = {
@@ -2579,7 +2579,7 @@ esac
             self.assertEqual(len(lines_gcp_rich), 5)
             self.assertEqual({len(ln) for ln in lines_gcp_rich}, {76})
             self.assertIn("GCP 100K·1r · 2p", lines_gcp_rich[0])
-            self.assertIn("faiz-gpu-engi… 2.3M/16.0M", lines_gcp_rich[1])
+            self.assertIn("demo-gpu-engi… 2.3M/16.0M", lines_gcp_rich[1])
             self.assertIn("Colab ONLINE · 45m · CU:484.3", lines_gcp_rich[3])
             self.assertIn("GCE Idle", lines_gcp_rich[4])
 
@@ -2615,7 +2615,7 @@ esac
 
             # 9. Wide 140 cols with style="outline" unlocks full rich 2x4 telemetry in SUB & GCP without 48;2 fills
             cfg_file.write_text(
-                json.dumps({"style": "outline", "density": "auto", "cloud": {"gcp_project": "faiz-gpu-engine"}}),
+                json.dumps({"style": "outline", "density": "auto", "cloud": {"gcp_project": "demo-gpu-engine"}}),
                 encoding="utf-8",
             )
             c_wide_idle = {**c_rich, "colab_state": "STOPPED"}
@@ -2651,7 +2651,7 @@ esac
             plain_wide_gcp = re.sub(r"\x1b\[[0-9;]*m", "", res_wide_gcp.stdout.decode("utf-8", errors="replace")).splitlines()
             self.assertEqual(len(plain_wide_gcp), 4)
             self.assertIn("GCP 100K·1r · 2p", plain_wide_gcp[1])
-            self.assertIn("faiz-gpu-engi… 2.3M/16.0M", plain_wide_gcp[3])
+            self.assertIn("demo-gpu-engi… 2.3M/16.0M", plain_wide_gcp[3])
 
             # 10. AS Red-Team regressions:
             # 10a. narrow_style="capsule" overrides style="outline" and style="ghost" cleanly at w=80 (7-line filled 48;2)

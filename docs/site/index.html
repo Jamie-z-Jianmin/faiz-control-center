@@ -258,7 +258,7 @@
     <header class="topbar">
       <div class="brand">
         <span>Faiz Control Center</span>
-        <span class="brand-pill">faiz-dash v0.4.2</span>
+        <span class="brand-pill">faiz-dash v0.4.3</span>
       </div>
       <nav class="nav-links">
         <a href="#features">Features</a>
@@ -296,7 +296,7 @@
       </div>
 
       <div class="hero-shot">
-        <img src="./assets/hero-statusline-themes.png" alt="Faiz StatusLine unified slate-blue 2x4 matrix, narrow 5-line 4x2 outline, and per-capsule color overrides" />
+        <img src="./assets/hero-statusline-themes.png" alt="Faiz StatusLine unified outline 2x4 matrix, split 4x2 pair order, frosted capsule overrides, and standalone GCE pill" />
       </div>
     </section>
 
@@ -305,19 +305,19 @@
       <div class="grid-2">
         <div class="card">
           <h3>&lt;80ms Responsive Matrix StatusLine</h3>
-          <p>Pure Bash + <code>jq</code> renders sub-80ms 2-bucket <code>Gemini + Claude</code> telemetry in unified deep slate-blue: Col-4 stacked <code>2&times;4</code> full-width water-fill across wide/ultrawide (<code>&gt;=155c</code>, uncapped) and split panes (<code>86–154c</code>, keeping exact 2dp parity, <code>Speed</code> label, and new-session placeholders), tight anti-adhesion 5-line <code>4&times;2</code> slate-blue <code>[ ... ]</code> outline (<code>36–85c</code>, locking <code>36c</code> dual-column width below <code>46c</code>), plus per-capsule color overrides (<code>capsule_colors</code>) and Apple Terminal 16-color fallback.</p>
+          <p>Pure Bash + <code>jq</code> renders sub-80ms 2-bucket <code>Gemini + Claude</code> telemetry across 6 styles (including full-width <code>outline</code> and frosted <code>capsule</code> with gentle 4-level compaction across <code>120–155+c</code>): paired <code>4&times;2</code> split-screen layout (<code>[Context, Gemini/GCP]</code> / <code>[Speed, Claude/GCP Burn]</code> over <code>[Cache, Colab]</code> / <code>[Session, GCE]</code>, locking <code>80c</code> half-screen rich telemetry &amp; <code>36c</code> mobile zero-drift), independent <code>narrow_style</code> override, per-capsule <code>capsule_colors</code>, and 16-color fallback.</p>
         </div>
         <div class="card">
-          <h3>Native Stdin Quota + PTY Sync (20s / 180s / 600s)</h3>
-          <p>Reads live <code>stdin.quota</code> directly with zero PTY overhead (extending PTY cooldown to <code>600s</code>), prioritizing <code>terminal_width</code> over stale <code>$COLUMNS</code>, <code>current_usage</code> cache fallback, 60s expiry auto-reset, and <code>weekly == 0</code> coupling — backed by the <code>flock</code>-guarded PTY <code>/usage</code> probe when needed.</p>
+          <h3>Native Stdin Quota + PTY &amp; 3P Inspect Telemetry</h3>
+          <p>Reads live <code>stdin.quota</code> directly with zero PTY overhead (extending PTY cooldown to <code>600s</code>), backed by the <code>flock</code>-guarded PTY <code>/usage</code> probe when needed. Pairs exact 2dp parity with <code>faiz-dash inspect</code> <code>Pace / Forecast</code> burn analysis, plus OpenCode 3P pool &amp; Google Flow L2 quota telemetry.</p>
         </div>
         <div class="card">
-          <h3>Zero-Clutter Pace Forecast, Doctor &amp; Live Studio</h3>
-          <p>Run <code>faiz-dash inspect</code> for <code>Pace / Forecast</code> burn analysis, <code>faiz-dash doctor</code> for 9-point setup checks, <code>faiz-dash side</code> for a 28% Rex sidebar, or <code>faiz-dash config</code> with isolated scenario (<code>p</code>) &amp; width (<code>w</code>) preview cycling.</p>
+          <h3>Zero-Clutter Doctor &amp; 9-Module Live Studio</h3>
+          <p>Run <code>faiz-dash doctor</code> for 9-point setup checks, <code>faiz-dash side</code> for a 28% Rex sidebar, or <code>faiz-dash config</code> featuring <code>9</code> toggleable modules (standalone <code>gce</code> on by default, opt-in <code>mailbox</code>), <code>outline</code> / <code>narrow_style</code> controls, and isolated scenario (<code>p</code>) &amp; width (<code>w</code>) preview cycling.</p>
         </div>
         <div class="card">
-          <h3>Dual-Plane Cloud &amp; Worker Swarm</h3>
-          <p>Works out of the box with zero cloud config. Decouples the <code>google-colab-cli</code> control plane (active sessions, GPU hardware, compute balance) from the <code>gdrive</code> CLI / <code>rclone</code> Drive data plane (<code>FAIZ_DRIVE_BACKEND=auto|gdrive|rclone</code>), adding GCE Spot tracking, Drive rate-limit backoff, and job verification.</p>
+          <h3>Dual-Plane Cloud, Standalone GCE &amp; Worker Swarm</h3>
+          <p>Works out of the box with zero cloud config. Decouples the <code>google-colab-cli</code> control plane (active sessions, GPU hardware, <code>CU:</code> balance) and standalone <strong>GCE Spot / VM pill</strong> (<code>GCE 1&middot;Spot(2h00m)</code>) from the <code>gdrive</code> CLI / <code>rclone</code> Drive data plane (<code>FAIZ_DRIVE_BACKEND=auto|gdrive|rclone</code>), adding isolated <code>AGY_ADC_AUTH=1</code> GCP rate/burn monitoring and opt-in mailbox queue checks.</p>
         </div>
       </div>
     </section>
@@ -347,7 +347,7 @@
           <tr><td><code>faiz-dash doctor [--markdown] [--json]</code></td><td>Run 9-point runtime, TrueColor, Nerd Font glyph, <code>settings.json</code> wiring, and snapshot cache check</td></tr>
           <tr><td><code>faiz-dash side</code></td><td>Toggle 28% right Textual sidebar inside Rex (<code>--focus=false</code>), with native Terminal fallback hint</td></tr>
           <tr><td><code>faiz-dash dock</code></td><td>Toggle bottom 3-column Dock inside Rex</td></tr>
-          <tr><td><code>faiz-dash config</code></td><td>Open interactive <code>en/zh</code> settings UI (<code>p</code> scenario, <code>w</code> width preview; plus <code>--style</code>, <code>--theme</code>, <code>--row-colors</code>, <code>--capsule-color &lt;id&gt;=&lt;color&gt;</code>, <code>--quota-precision</code>)</td></tr>
+          <tr><td><code>faiz-dash config</code></td><td>Open interactive <code>en/zh</code> settings UI (<code>p</code> scenario, <code>w</code> width preview; plus <code>--style outline|capsule|...</code>, <code>--narrow-style auto|outline|capsule</code>, <code>--enable/--disable gce|mailbox|...</code>, <code>--capsule-color &lt;id&gt;=&lt;color&gt;</code>, <code>--quota-precision</code>)</td></tr>
           <tr><td><code>faiz-dash off / on / status</code></td><td>Manage startup auto-dock flag and inspect snapshot cache ages</td></tr>
         </tbody>
       </table>
