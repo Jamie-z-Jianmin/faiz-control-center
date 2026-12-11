@@ -20,12 +20,13 @@ VALID_SIDE_RATIOS = (22, 25, 28, 32, 35)
 VALID_DOCK_RATIOS = (18, 22, 26, 30)
 VALID_MAX_WIDTHS = (0, 80, 90, 100, 120)
 
-MODULE_KEYS = ("context", "cache", "speed", "quota", "sessions", "colab", "mailbox", "freshness")
-CAPSULE_COLOR_KEYS = ("context", "cache", "speed", "gemini", "claude", "gcp", "sessions", "colab", "mailbox", "freshness")
+MODULE_KEYS = ("context", "cache", "speed", "quota", "sessions", "colab", "gce", "mailbox", "freshness")
+CAPSULE_COLOR_KEYS = ("context", "cache", "speed", "gemini", "claude", "gcp", "sessions", "colab", "gce", "mailbox", "freshness")
 VALID_CAPSULE_COLOR_TOKENS = ("auto", "blue", "green", "yellow", "red", "slate", "muted")
 COLOR_SLOTS = ("context", "ok", "warn", "alert", "muted")
 VALID_LANGUAGES = ("en", "zh")
-VALID_STYLES = ("capsule", "ghost", "powerline", "pill", "minimal")
+VALID_STYLES = ("capsule", "outline", "ghost", "powerline", "pill", "minimal")
+VALID_NARROW_STYLES = ("auto", "outline", "capsule")
 VALID_INDICATORS = ("ring", "bar")
 VALID_DENSITIES = ("auto", "compact", "expanded")
 VALID_SECONDARY_METRICS = ("burn", "reset", "sessions")
@@ -69,6 +70,7 @@ DEFAULT_STATUSLINE_CONFIG: dict[str, Any] = {
     "version": 1,
     "language": "en",
     "style": "capsule",
+    "narrow_style": "auto",
     "indicator": "ring",
     "density": "auto",
     "secondary_metric": "burn",
@@ -87,7 +89,8 @@ DEFAULT_STATUSLINE_CONFIG: dict[str, Any] = {
         "quota": True,
         "sessions": True,
         "colab": True,
-        "mailbox": True,
+        "gce": True,
+        "mailbox": False,
         "freshness": True,
     },
     "colors": {
@@ -126,6 +129,7 @@ def _normalize_config(raw: dict[str, Any], base_cloud: Optional[dict[str, str]] 
     for key, valid in (
         ("language", VALID_LANGUAGES),
         ("style", VALID_STYLES),
+        ("narrow_style", VALID_NARROW_STYLES),
         ("indicator", VALID_INDICATORS),
         ("density", VALID_DENSITIES),
         ("secondary_metric", VALID_SECONDARY_METRICS),

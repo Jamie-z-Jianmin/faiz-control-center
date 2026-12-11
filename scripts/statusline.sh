@@ -608,8 +608,13 @@ _re_style='"style"[[:space:]]*:[[:space:]]*"([^"]*)"'
 if [[ "$cfg_raw" =~ $_re_style ]]; then
     cfg_style="${BASH_REMATCH[1]}"
 fi
+cfg_narrow_style=""
+_re_nstyle='"narrow_style"[[:space:]]*:[[:space:]]*"([^"]*)"'
+if [[ "$cfg_raw" =~ $_re_nstyle ]]; then
+    cfg_narrow_style="${BASH_REMATCH[1]}"
+fi
 
-if [ "$has_tc" = "false" ] || [ "$cfg_theme" = "custom" ] || [ "$cfg_style" = "minimal" ]; then
+if [ "$has_tc" = "false" ] || [ "$cfg_theme" = "custom" ] || [ "$cfg_style" = "minimal" ] || [ "$cfg_narrow_style" = "minimal" ]; then
     JQ_COL_HELPERS='
   def ansi16($name):
     ({
@@ -646,7 +651,7 @@ else
   def theme_palette($t; $custom_cols): $p_tbl;'
 fi
 
-if [ "$has_tc" = "true" ] && [ "$cfg_style" != "ghost" ] && [ "$cfg_style" != "powerline" ] && [ "$cfg_style" != "pill" ] && [ "$cfg_style" != "minimal" ]; then
+if [ "$has_tc" = "true" ] && [ "$cfg_style" != "ghost" ] && [ "$cfg_style" != "powerline" ] && [ "$cfg_style" != "pill" ] && [ "$cfg_style" != "minimal" ] && [ "$cfg_narrow_style" != "ghost" ] && [ "$cfg_narrow_style" != "powerline" ] && [ "$cfg_narrow_style" != "pill" ] && [ "$cfg_narrow_style" != "minimal" ]; then
     JQ_RENDER_CAP='
   def render_capsule($it; $sp; $acc_sp; $pal; $style; $tc; $tint_val):
     repeat_str(" "; ($it.pad // 0)) as $pad_str |
@@ -709,20 +714,70 @@ if [ "${term_cols:-90}" -lt 190 ] 2>/dev/null || [[ "$cfg_raw" =~ $_re_maxw ]]; 
       [$items[0], $items[1], $items[2], $items[3], $items[5], $items[6], $items[7], $items[4]]
     else $items end;
 
+  def cap_4x2_rank($id):
+    ({
+      "context": 0,
+      "gemini": 1, "gcp": 1,
+      "speed": 2,
+      "claude": 3, "gcp_burn": 3,
+      "cache": 4,
+      "colab": 5,
+      "sessions": 6,
+      "gce": 7,
+      "mailbox": 8,
+      "freshness": 9
+    }[$id] // 99);
+
+  def pair_4x2_items($items):
+    ($items | sort_by(cap_4x2_rank(.cap_id)));
+
   def compact_2x4_items($items; $lvl):
     [
       $items[] |
-      if .cap_id == "speed" and ((.parts | length) > 1) then
-        .parts |= .[1:]
+      if .cap_id == "context" then
+        if $lvl >= 2 then
+          .parts |= [
+            .[] |
+            select((.r == "acc") | not) |
+            if .r == "lbl" and ((.t == "Context ") or (.t == "上下文 ")) then .t = $L.ctx
+            elif .r == "val" then (.t |= sub(" $"; ""))
+            else . end
+          ]
+        else . end
+      elif .cap_id == "cache" then
+        .parts |= (
+          [
+            .[] |
+            select((($lvl >= 1) and (.r == "lbl") and (.t == $L.live_tag)) | not) |
+            if ($lvl >= 2) and (.r == "lbl") then .t = $L.c else . end
+          ]
+        )
+      elif .cap_id == "speed" then
+        if $lvl >= 2 and ((.parts | length) > 1) then
+          .parts |= [{t: (.[1].t | sub(" tok/s$"; "t/s")), r: .[1].r}]
+        elif ((.parts | length) > 1) and (.parts[1].t | endswith(" tok/s")) then
+          .parts[1].t |= sub(" tok/s$"; "t/s")
+        else . end
       elif .cap_id == "gemini" then
         .parts |= (
           [
             range(0; length) as $pi |
             .[$pi] |
-            if ($pi == 0) and (.r == "lbl") and (.t == "Gemini ") then
+            if ($lvl >= 3) and ($pi == 0) and (.r == "lbl") and (.t == "Gemini ") then
               .t = "Gem "
-            elif ($lvl >= 3) and (.r == "val") and (.t | test("^[0-9]+\\.[0-9]+%$")) then
-              .t |= ((.[0:-1] | tonumber | round | tostring) + "%")
+            elif (.r == "lbl") and (.t | test("^\\(↻.*\\)$")) then
+              empty
+            elif ($lvl >= 2) and (.r == "acc") and (.t | test("[■□]")) then
+              empty
+            elif ($lvl >= 2) and (.r == "lbl") and (.t == " · Wk:") then
+              .t = "·"
+            elif .r == "val" then
+              .t |= (
+                (if $lvl >= 2 then sub("^5h:"; "") else . end) |
+                (if ($lvl >= 4) and test("^[0-9]+\\.[0-9]+%$") then
+                  ((.[0:-1] | tonumber | round | tostring) + "%")
+                else . end)
+              )
             else . end
           ]
         )
@@ -731,10 +786,21 @@ if [ "${term_cols:-90}" -lt 190 ] 2>/dev/null || [[ "$cfg_raw" =~ $_re_maxw ]]; 
           [
             range(0; length) as $pi |
             .[$pi] |
-            if ($pi == 0) and (.r == "lbl") and (.t == "Claude ") then
+            if ($lvl >= 3) and ($pi == 0) and (.r == "lbl") and (.t == "Claude ") then
               .t = "Cla "
-            elif ($lvl >= 3) and (.r == "val") and (.t | test("^[0-9]+\\.[0-9]+%$")) then
-              .t |= ((.[0:-1] | tonumber | round | tostring) + "%")
+            elif ($lvl >= 2) and (.r == "acc") and (.t | test("[■□]")) then
+              empty
+            elif ($lvl >= 2) and (.r == "lbl") and (.t == " · Wk:") then
+              .t = "·"
+            elif (.r == "acc") and ((.t == " Sub!") or (.t == " 可改Sub!") or (.t == $L.warn_sub_2) or (.t == $L.warn_sub) or (.t == $L.warn_sub_c)) then
+              .t = (if $lvl >= 2 and $L.warn_sub_c != "!" then "!" else $L.warn_sub_c end)
+            elif .r == "val" then
+              .t |= (
+                (if $lvl >= 2 then sub("^5h:"; "") else . end) |
+                (if ($lvl >= 4) and test("^[0-9]+\\.[0-9]+%$") then
+                  ((.[0:-1] | tonumber | round | tostring) + "%")
+                else . end)
+              )
             else . end
           ]
         )
@@ -743,7 +809,7 @@ if [ "${term_cols:-90}" -lt 190 ] 2>/dev/null || [[ "$cfg_raw" =~ $_re_maxw ]]; 
           [
             range(0; length) as $pi |
             .[$pi] |
-            if ($lvl >= 2) and ($pi == 0) and (.r == "lbl") and (.t == "GCP ") then
+            if ($lvl >= 3) and ($pi == 0) and (.r == "lbl") and (.t == "GCP ") then
               .t = "G "
             else . end
           ]
@@ -753,27 +819,55 @@ if [ "${term_cols:-90}" -lt 190 ] 2>/dev/null || [[ "$cfg_raw" =~ $_re_maxw ]]; 
           [
             range(0; length) as $pi |
             .[$pi] |
-            if ($lvl >= 2) and ($pi == 0) and (.r == "lbl") and (.t == "GCPΣ ") then
+            if ($lvl >= 2) and ($pi == 0) and (.r == "acc") and (.t == "!proj ") then
+              .t = (if $lvl >= 3 then "!" else "! " end)
+            elif ($lvl >= 2) and ($pi == 0) and (.r == "lbl") then
               .t = "Σ "
             else . end
           ]
         )
-      elif $lvl >= 2 then
-        if .cap_id == "cache" and ((.parts | length) > 0) and (.parts[0].r == "lbl") then
-          .parts[0].t = "C"
-        elif .cap_id == "sessions" and ((.parts | length) > 1) and (.parts[0].r == "lbl") then
-          .parts |= .[1:]
-        elif .cap_id == "colab" then
-          .parts |= [
-            .[] |
-            if (.r == "lbl") and (.t == "Colab ") then .t = "Clb "
-            elif (.r == "acc") and ((.t | startswith(" · GCE:")) or (.t | startswith("GCE:"))) then
-              (.t | sub("GCE:"; "G") | if $lvl >= 3 then sub("·Spot"; "") else . end) as $nt | .t = $nt
-            else . end
-          ]
-        elif .cap_id == "mailbox" and ((.parts | length) > 0) and (.parts[0].r == "lbl") then
-          .parts[0].t = "Q"
-        else . end
+      elif .cap_id == "sessions" then
+        if $lvl >= 2 then
+          if ((.parts | length) > 1) and (.parts[0].r == "lbl") then .parts |= [.[1]] else . end
+        else
+          .parts |= (if ((length) >= 3) and ((.[2].t // "") | startswith(" · 1h:")) then .[0:2] else . end)
+        end
+      elif .cap_id == "colab" then
+        .parts |= [
+          .[] |
+          if $lvl >= 3 and (.r == "lbl") and (.t == "Colab ") then
+            .t = "Clb "
+          elif (.r == "val") then
+            .t |= (
+              sub("m left"; "m") |
+              sub(" · 余(?<m>[0-9]+分)"; " · \(.m)") |
+              sub(" · CU:[0-9.]+$"; "") |
+              (if $lvl >= 2 then
+                (sub("^ONLINE · "; "ON(") | sub("^在线 · "; "在线(") | if (startswith("ON(") or startswith("在线(")) and (endswith(")") | not) then . + ")" else . end)
+               else . end)
+            )
+          else . end
+        ]
+      elif .cap_id == "gce" then
+        .parts |= [
+          .[] |
+          if ($lvl >= 3) and (.r == "lbl") and (.t == "GCE ") then
+            .t = "G "
+          elif (.r == "acc") then
+            .t |= (
+              (if $lvl >= 2 then
+                (sub("·Spot"; "·S") | sub("(?<h>[0-9]+h)[0-9]+m"; "\(.h)"))
+               else . end) |
+              (if $lvl >= 3 then sub("\\([^)]*\\)$"; "") else . end)
+            )
+          else . end
+        ]
+      elif .cap_id == "mailbox" then
+        .parts |= [
+          .[] |
+          select(((.r == "lbl") and ((.t | endswith($L.done)) or (($lvl >= 2) and (.t | test("^ · [0-9]+"))))) | not) |
+          if $lvl >= 3 and (.r == "lbl") then .t = "Q" else . end
+        ]
       else . end
     ];
 
@@ -783,7 +877,7 @@ if [ "${term_cols:-90}" -lt 190 ] 2>/dev/null || [[ "$cfg_raw" =~ $_re_maxw ]]; 
     elif $n >= 1000000 then "\(($n / 1000000) | fmt1)M"
     elif $n >= 1000 then "\(($n / 1000) | round)K"
     else "\($n)" end;
-  def compact_4x2_items($items; $lvl):
+  def compact_4x2_items($items; $lvl; $keep_acc):
     [
       $items[] |
       if .cap_id == "context" then
@@ -800,8 +894,11 @@ if [ "${term_cols:-90}" -lt 190 ] 2>/dev/null || [[ "$cfg_raw" =~ $_re_maxw ]]; 
         .parts |= (
           [
             .[] |
+            select((($lvl >= 1) and (.r == "lbl") and (.t == $L.live_tag)) | not) |
             if (.r == "lbl") and ($lvl >= 2) then
               .t = $L.c
+            elif ($lvl >= 2) and (.r == "val") and (.t | test("^[0-9]+\\.[0-9]+%$")) then
+              .t |= ((.[0:-1] | tonumber | round | tostring) + "%")
             elif (.r == "acc") and ((.t | contains("cold")) or (.t | contains("3m")) or (.t | contains("冷却"))) then
               .t = "!"
             else . end
@@ -809,32 +906,65 @@ if [ "${term_cols:-90}" -lt 190 ] 2>/dev/null || [[ "$cfg_raw" =~ $_re_maxw ]]; 
         )
       elif .cap_id == "speed" then
         if $lvl >= 2 then
-          .parts |= [ .[] | if .r == "val" then (.t |= sub("t/s$"; "")) else . end ]
+          .parts |= (
+            [ .[] | select(.r == "val") ] as $vp |
+            if ($vp | length) > 0 then [{t: ($vp[0].t | gsub(" ?tok/s$"; "") | sub("t/s$"; "")), r: "val"}]
+            else [{t: "--", r: "lbl"}] end
+          )
+        elif $lvl >= 1 then
+          .parts |= (
+            [ .[] | select(.r == "val") ] as $vp |
+            if ($vp | length) > 0 then [{t: ($vp[0].t | gsub(" ?tok/s$"; "t/s")), r: "val"}]
+            else [{t: "--", r: "lbl"}] end
+          )
         else . end
       elif .cap_id == "gemini" then
         .parts |= (
           (if $lvl >= 2 then "G " else "Gem " end) as $gl |
-          [ .[] | select(.r == "val") | .t ] as $vals |
+          [ .[] | select(.r == "val") | (.t | sub("^5h:"; "")) ] as $vals |
           if ($vals | length) >= 2 then
             ($vals[0] | sub("%$"; "")) as $v1 |
             ($vals[1]) as $v2 |
             [{t: $gl, r: "lbl"}, {t: "\($v1)·\($v2)", r: "val"}]
           else
-            [ .[] | if (.r == "lbl") and ((.t == "Gemini ") or (.t == "Gem ")) then .t = $gl else . end ]
+            [
+              .[] |
+              select((((.r == "lbl") and (.t | test("^\\(↻.*\\)$"))) or ((.r == "acc") and (.t | test("[■□]")))) | not) |
+              if (.r == "lbl") and ((.t == "Gemini ") or (.t == "Gem ")) then .t = $gl
+              elif (.r == "lbl") and (.t == " · Wk:") then .t = "·"
+              elif (.r == "val") then (.t |= sub("^5h:"; ""))
+              else . end
+            ]
           end
         )
       elif .cap_id == "claude" then
         .parts |= (
           (if $lvl >= 2 then "Cl " else "Cla " end) as $cl |
-          [ .[] | select(.r == "val") | .t ] as $vals |
+          [
+            .[] |
+            select(.r == "acc" and ((.t | test("[■□]")) | not)) |
+            if (.t == " Sub!") or (.t == " 可改Sub!") or (.t == $L.warn_sub_2) or (.t == $L.warn_sub) or (.t == $L.warn_sub_c) then
+              .t = (if $lvl >= 2 or $L.warn_sub_c == "!" then "!" else $L.warn_sub_c end)
+            else . end
+          ] as $accs |
+          [ .[] | select(.r == "val") | (.t | sub("^5h:"; "")) ] as $vals |
           if ($vals | length) >= 2 then
             ($vals[0] | sub("%$"; "")) as $v1 |
             ($vals[1]) as $v2 |
             ("\($cl)\($v1)·\($v2)") as $cand |
             (if ($cand | disp_len) <= (if $lvl >= 2 then 10 else 11 end) then $v2 else ($v2 | sub("%$"; "")) end) as $v2_eff |
-            [{t: $cl, r: "lbl"}, {t: "\($v1)·\($v2_eff)", r: "val"}]
+            ([{t: $cl, r: "lbl"}, {t: "\($v1)·\($v2_eff)", r: "val"}] + (if $keep_acc then $accs else [] end))
           else
-            [ .[] | if (.r == "lbl") and ((.t == "Claude ") or (.t == "Cla ")) then .t = $cl else . end ]
+            [
+              .[] |
+              select((((.r == "lbl") and (.t | test("^\\(↻.*\\)$"))) or ((.r == "acc") and (.t | test("[■□]")))) | not) |
+              if (.r == "lbl") and ((.t == "Claude ") or (.t == "Cla ")) then .t = $cl
+              elif (.r == "lbl") and (.t == " · Wk:") then .t = "·"
+              elif (.r == "val") then (.t |= sub("^5h:"; ""))
+              elif (.r == "acc") and ((.t == " Sub!") or (.t == " 可改Sub!") or (.t == $L.warn_sub_2) or (.t == $L.warn_sub) or (.t == $L.warn_sub_c)) then
+                .t = (if $lvl >= 2 or $L.warn_sub_c == "!" then "!" else $L.warn_sub_c end)
+              else . end
+            ]
           end
         )
       elif .cap_id == "gcp" then
@@ -865,11 +995,12 @@ if [ "${term_cols:-90}" -lt 190 ] 2>/dev/null || [[ "$cfg_raw" =~ $_re_maxw ]]; 
       elif .cap_id == "gcp_burn" then
         .parts |= (
           [
-            .[] |
-            if (.r == "lbl") and (.t == "GCPΣ ") then
-              .t = (if $lvl >= 2 then "" else "Σ " end)
-            elif (.r == "acc") and (.t == "!proj ") then
+            range(0; length) as $pi |
+            .[$pi] |
+            if ($pi == 0) and (.r == "acc") and ((.t == "!proj ") or (.t == "! ")) then
               .t = (if $lvl >= 2 then "!" else "! " end)
+            elif ($pi == 0) and (.r == "lbl") then
+              .t = (if $lvl >= 2 then "" else "Σ " end)
             elif (.r == "val") and (.t | test("^[0-9].*/[0-9]")) then
               (.t | capture("^(?<a>[0-9]+(?:\\.[0-9]+)?)(?<au>[KM]?)/(?<b>[0-9]+(?:\\.[0-9]+)?)(?<bu>[KM]?)$")) as $m |
               (if $m.au == "M" and (($m.a | tonumber) >= 10) then "\($m.a | tonumber | round)M" else "\($m.a)\($m.au)" end) as $na |
@@ -885,55 +1016,59 @@ if [ "${term_cols:-90}" -lt 190 ] 2>/dev/null || [[ "$cfg_raw" =~ $_re_maxw ]]; 
             if ($vp | length) > 0 then $vp else . end
           )
         else
-          .parts |= [
-            .[] |
-            if (.r == "val") and (.t | test("^[0-9]+\\.[0-9]+[KM]$")) then
-              (.t | capture("^(?<v>[0-9]+\\.[0-9]+)(?<u>[KM])$")) as $m |
-              (if ($m.v | tonumber) >= 100 then "\($m.v | tonumber | round)\($m.u)"
-               elif $m.u == "M" and (($m.v | tonumber) >= 10) then "\($m.v | tonumber | round)M"
-               else "\((($m.v | tonumber) * 10 | round) / 10)\($m.u)" end) as $nv |
-              .t = $nv
-            else . end
-          ]
+          .parts |= (
+            (if ((length) >= 3) and ((.[2].t // "") | startswith(" · 1h:")) then
+              [{t: $L.burn, r: "lbl"}, .[1]]
+            else . end) |
+            [
+              .[] |
+              if (.r == "val") and (.t | test("^[0-9]+\\.[0-9]+[KM]$")) then
+                (.t | capture("^(?<v>[0-9]+\\.[0-9]+)(?<u>[KM])$")) as $m |
+                (if ($m.v | tonumber) >= 100 then "\($m.v | tonumber | round)\($m.u)"
+                 elif $m.u == "M" and (($m.v | tonumber) >= 10) then "\($m.v | tonumber | round)M"
+                 else "\((($m.v | tonumber) * 10 | round) / 10)\($m.u)" end) as $nv |
+                .t = $nv
+              else . end
+            ]
+          )
         end
       elif .cap_id == "colab" then
         ([ .parts[] | .t ] | join("")) as $cfull |
-        (if ($cfull | test("GCE:([0-9]+)")) then ($cfull | capture("GCE:(?<gn>[0-9]+)").gn) else "" end) as $gn |
-        ($cfull | contains("Spot")) as $is_spot |
-        (if $gn != "" then
-          (if ($cfull | test("Colab ")) then
-            (if ($cfull | contains("ON")) then "ON"
-             elif ($cfull | contains("IDLE")) then "OFF"
-             elif ($cfull | contains("LIM")) then "LIM"
-             elif ($cfull | contains("TIMEOUT")) then "T/O"
-             elif ($cfull | contains("STALE")) then "!"
-             else "ERR" end) as $cst |
-            [{t: (if $lvl >= 2 then "C:\($cst) G\($gn)" else "C:\($cst) G:\($gn)\(if $is_spot then "S" else "" end)" end), r: "acc"}]
-           else
-            (if ($cfull | test("\\(([0-9]+h[0-9]*m?|[0-9]+m)\\)")) then
-              ($cfull | capture("\\((?<up>[0-9]+h|[0-9]+m)").up)
-             else "" end) as $gup |
-            [{t: (if $lvl >= 2 then "GCE \($gn)\(if $is_spot then "S" else "" end)" else "GCE \($gn)\(if $is_spot then "S" else "" end)\(if $gup != "" then "·\($gup)" else "" end)" end), r: "acc"}]
-           end)
-         else
-          (if ($cfull | test("^Colab ON\\(([0-9]+m)\\)")) then
+        (
+          if ($cfull | test("^Colab ON\\(([0-9]+m)\\)")) then
             ($cfull | capture("^Colab ON\\((?<im>[0-9]+m)\\)").im) as $im |
             [{t: (if $lvl >= 2 then "Clb " else "Colab " end), r: "lbl"}, {t: $im, r: "val"}]
-           elif ($cfull | startswith("Colab ")) then
-            ($cfull[6:]) as $rest |
+          elif ($cfull | test("^Colab (ONLINE|在线) · ")) then
+            (if ($cfull | test("([0-9]+m|[0-9]+分)")) then ($cfull | capture("(?<im>[0-9]+m|[0-9]+分)").im) else $L.on end) as $im |
+            [{t: (if $lvl >= 2 then "Clb " else "Colab " end), r: "lbl"}, {t: $im, r: "val"}]
+          elif ($cfull | startswith("Colab ")) then
+            ($cfull[6:] | sub(" · Rate$"; "") | sub(" · Net$"; "")) as $rest |
             (if $rest == "STALE!" then "STALE"
              elif $rest == "TIMEOUT" then "T/O"
              elif $rest == "IDLE" and ($lvl >= 2) then "OFF"
              else $rest end) as $r2 |
             [{t: (if $lvl >= 2 then "Clb " else "Colab " end), r: "lbl"}, {t: $r2, r: (.parts[-1].r // "val")}]
-           else .parts end)
-         end) as $np |
+          else .parts end
+        ) as $np |
         .parts = $np
+      elif .cap_id == "gce" then
+        .parts |= [
+          .[] |
+          if (.r == "acc") then
+            .t |= (
+              sub("·Spot"; "·S") |
+              (if $lvl >= 2 then sub("\\([^)]*\\)$"; "")
+               else sub("(?<h>[0-9]+h)[0-9]+m"; "\(.h)") end)
+            )
+          elif (.r == "lbl") and ($lvl >= 2) and (.t == "GCE ") then
+            .t = (if $keep_acc then "GCE " else "G " end)
+          else . end
+        ]
       elif .cap_id == "mailbox" then
         .parts |= (
           [
             .[] |
-            select((.r == "lbl" and (.t | test("^ · [0-9]+"))) | not) |
+            select((.r == "lbl" and ((.t | endswith($L.done)) or (.t | test("^ · [0-9]+")))) | not) |
             if (.r == "lbl") and ((.t == "Queue ") or (.t == "队列 ")) then
               .t = (if $lvl >= 2 then "Q" else "Q " end)
             elif (.r == "acc" or .r == "val") then
@@ -979,24 +1114,29 @@ if [ "${term_cols:-90}" -lt 190 ] 2>/dev/null || [[ "$cfg_raw" =~ $_re_maxw ]]; 
       clamp_item_to_budget($items[$i]; (if ($i % 2) == 0 then $c0_b else $c1_b end); $style)
     ];
 
-  def pack_matrix_rows($items; $max_w; $do_wrap; $sep_w; $style; $expand_w):
+  def pack_matrix_rows($items; $max_w; $do_wrap; $sep_w; $wide_style; $narrow_style; $expand_w):
     if ($items | length) < 5 or ($do_wrap | not) or $max_w <= 0 then
-      {mode: "flow", rows: pack_rows($items; $max_w; $do_wrap; $sep_w; $style)}
+      {mode: "flow", rows: pack_rows($items; $max_w; $do_wrap; $sep_w; $wide_style)}
     else
       ((($items | length) + 1) / 2 | floor) as $cols2 |
       pair_quota_col4($items) as $m2_items |
+      (if $wide_style == "minimal" then 3 else $sep_w end) as $sep2 |
       (
-        pack_grid($m2_items; $cols2; $max_w; $sep_w; $style; $expand_w) //
-        (if ($max_w >= 86) and ($style != "minimal") then
-          (pack_grid(compact_2x4_items($m2_items; 1); $cols2; $max_w; $sep_w; $style; $expand_w) //
-           pack_grid(compact_2x4_items($m2_items; 2); $cols2; $max_w; $sep_w; $style; $expand_w) //
-           pack_grid(compact_2x4_items($m2_items; 3); $cols2; $max_w; $sep_w; $style; $expand_w))
-         else null end)
+        if ($cols2 <= 3) or ($max_w >= 80) then
+          (pack_grid($m2_items; $cols2; $max_w; $sep2; $wide_style; $expand_w) //
+           (if ($max_w >= 86) and ($wide_style != "minimal") then
+             (pack_grid(compact_2x4_items($m2_items; 1); $cols2; $max_w; $sep2; $wide_style; $expand_w) //
+              pack_grid(compact_2x4_items($m2_items; 2); $cols2; $max_w; $sep2; $wide_style; $expand_w) //
+              pack_grid(compact_2x4_items($m2_items; 3); $cols2; $max_w; $sep2; $wide_style; $expand_w) //
+              pack_grid(compact_2x4_items($m2_items; 4); $cols2; $max_w; $sep2; $wide_style; $expand_w))
+            else null end))
+        else null end
       ) as $g2 |
       if $g2 != null then
         {mode: "2x4", rows: $g2}
       else
-        (if ($max_w >= 54) and ($style != "minimal") then 2 else 1 end) as $sep4 |
+        pair_4x2_items($items) as $m4_items |
+        (if $narrow_style == "minimal" then 3 elif $max_w >= 54 then 2 else 1 end) as $sep4 |
         (if $max_w >= 54 then $max_w
          elif $max_w >= 46 then (if $max_w > 3 then ($max_w - 1) else $max_w end)
          else
@@ -1005,21 +1145,23 @@ if [ "${term_cols:-90}" -lt 190 ] 2>/dev/null || [[ "$cfg_raw" =~ $_re_maxw ]]; 
          end) as $target4 |
         (if ($max_w < 46) and ($target4 == 36) and ($sep4 == 1) then [17, 18] else [] end) as $floor4 |
         (if $max_w >= 54 then
-          (pack_grid($items; 2; $target4; $sep4; $style; true) //
-           pack_grid(compact_4x2_items($items; 1); 2; $target4; $sep4; $style; true) //
-           pack_grid(compact_4x2_items($items; 2); 2; $target4; $sep4; $style; true) //
-           pack_grid(clamp_4x2_items(compact_4x2_items($items; 2); $target4; $sep4; $style); 2; $target4; $sep4; $style; true))
+          (pack_grid($m4_items; 2; $target4; $sep4; $narrow_style; true) //
+           pack_grid(compact_4x2_items($m4_items; 1; true); 2; $target4; $sep4; $narrow_style; true) //
+           pack_grid(compact_4x2_items($m4_items; 2; true); 2; $target4; $sep4; $narrow_style; true) //
+           pack_grid(clamp_4x2_items(compact_4x2_items($m4_items; 2; true); $target4; $sep4; $narrow_style); 2; $target4; $sep4; $narrow_style; true))
          else
-          (compact_4x2_items($items; 1)) as $l1 |
-          (compact_4x2_items($items; 2)) as $l2 |
-          (pack_grid_with_floors($l1; 2; $target4; $sep4; $style; true; $floor4) //
-           pack_grid_with_floors($l2; 2; $target4; $sep4; $style; true; $floor4) //
-           pack_grid_with_floors(clamp_4x2_items($l2; $target4; $sep4; $style); 2; $target4; $sep4; $style; true; $floor4))
+          (compact_4x2_items($m4_items; 1; false)) as $l1 |
+          (compact_4x2_items($m4_items; 2; false)) as $l2 |
+          (pack_grid_with_floors($l1; 2; $target4; $sep4; $narrow_style; true; $floor4) //
+           pack_grid_with_floors($l2; 2; $target4; $sep4; $narrow_style; true; $floor4) //
+           pack_grid_with_floors(clamp_4x2_items($l2; $target4; $sep4; $narrow_style); 2; $target4; $sep4; $narrow_style; true; $floor4))
          end) as $g4 |
         if $g4 != null then
           {mode: "4x2", rows: $g4}
         else
-          {mode: "flow", rows: pack_rows($items; $max_w; $do_wrap; $sep_w; $style)}
+          (if $max_w < 86 then $narrow_style else $wide_style end) as $fstyle |
+          (if $fstyle == "minimal" then 3 elif $max_w < 86 then $sep4 else $sep2 end) as $fsep |
+          {mode: "flow", rows: pack_rows($m4_items; $max_w; $do_wrap; $fsep; $fstyle)}
         end
       end
     end;'
@@ -1030,17 +1172,18 @@ else
       [$items[0], $items[1], $items[2], $items[3], $items[5], $items[6], $items[7], $items[4]]
     else $items end;
 
-  def pack_matrix_rows($items; $max_w; $do_wrap; $sep_w; $style; $expand_w):
+  def pack_matrix_rows($items; $max_w; $do_wrap; $sep_w; $wide_style; $narrow_style; $expand_w):
     if ($items | length) < 5 or ($do_wrap | not) or $max_w <= 0 then
-      {mode: "flow", rows: pack_rows($items; $max_w; $do_wrap; $sep_w; $style)}
+      {mode: "flow", rows: pack_rows($items; $max_w; $do_wrap; $sep_w; $wide_style)}
     else
       ((($items | length) + 1) / 2 | floor) as $cols2 |
       pair_quota_col4($items) as $m2_items |
-      pack_grid($m2_items; $cols2; $max_w; $sep_w; $style; $expand_w) as $g2 |
+      (if $wide_style == "minimal" then 3 else $sep_w end) as $sep2 |
+      pack_grid($m2_items; $cols2; $max_w; $sep2; $wide_style; $expand_w) as $g2 |
       if $g2 != null then
         {mode: "2x4", rows: $g2}
       else
-        {mode: "flow", rows: pack_rows($items; $max_w; $do_wrap; $sep_w; $style)}
+        {mode: "flow", rows: pack_rows($items; $max_w; $do_wrap; $sep_w; $wide_style)}
       end
     end;'
 fi
@@ -1243,6 +1386,7 @@ JQ_FILTER="${JQ_DISP_LEN}${JQ_COL_HELPERS}"'
 
   ($raw_cfg.language // "en") as $lang |
   ($raw_cfg.style // "capsule") as $req_style |
+  ($raw_cfg.narrow_style // "auto") as $narrow_style |
   ($raw_cfg.indicator // "ring") as $ind |
   ($raw_cfg.density // "auto") as $density |
   ($raw_cfg.secondary_metric // "burn") as $sec_metric |
@@ -1255,14 +1399,29 @@ JQ_FILTER="${JQ_DISP_LEN}${JQ_COL_HELPERS}"'
   (if ($raw_cfg.top_gap == false) then false else true end) as $top_gap |
   (if ($raw_cfg.line_gap == false) then false else true end) as $line_gap |
   (if $has_tc then $req_style else "minimal" end) as $eff_style |
+  (if ($eff_style == "capsule" or $eff_style == "pill" or $eff_style == "powerline") then true else false end) as $wide_is_solid |
+  (
+    if ($has_tc | not) then "minimal"
+    elif $narrow_style == "capsule" then "capsule"
+    elif $narrow_style == "outline" then "outline"
+    elif $wide_is_solid then "outline"
+    else $eff_style
+    end
+  ) as $raw_narrow_style |
+  (if ($raw_narrow_style == "capsule" or $raw_narrow_style == "pill" or $raw_narrow_style == "powerline") then true else false end) as $narrow_is_solid |
+  (if ($line_gap | not) and $wide_is_solid then "outline" else $eff_style end) as $wide_matrix_style |
+  (if ($line_gap | not) and $narrow_is_solid then "outline" else $raw_narrow_style end) as $narrow_matrix_style |
   (if ($raw_cfg.auto_wrap == false) then false else true end) as $auto_wrap |
   (($raw_cfg.max_width | if type == "number" and . > 0 then . else $term_cols end) - 2) as $eff_cols |
   ($density == "compact") as $use_compact |
   ($density == "auto") as $use_adaptive_2row |
-  ($use_adaptive_2row and ($eff_cols >= 155)) as $wide_rich |
+  ($use_adaptive_2row and ($eff_cols >= 118)) as $wide_rich |
   ($use_adaptive_2row and ($eff_cols < 86)) as $narrow_4x2 |
   ($use_adaptive_2row and ($eff_cols <= 95)) as $short_pct |
   ($eff_cols < 86) as $tight_quota |
+  (if $narrow_4x2 then $narrow_matrix_style elif $use_adaptive_2row then $wide_matrix_style else $eff_style end) as $probe_style |
+  (if ($probe_style == "minimal") then " | " elif $wide_rich or ($narrow_4x2 and ($eff_cols >= 54)) then "  " elif ($use_compact or $use_adaptive_2row) then " " else "  " end) as $base_sep |
+  ($base_sep | disp_len) as $base_sep_w |
 
   ($raw_cfg.modules | as_obj) as $m |
   (if ($m.context == false) then false else true end) as $m_ctx |
@@ -1271,7 +1430,8 @@ JQ_FILTER="${JQ_DISP_LEN}${JQ_COL_HELPERS}"'
   (if ($m.quota == false) then false else true end) as $m_quota |
   (if ($m.sessions == false) then false else true end) as $m_sess |
   (if ($m.colab == false) then false else true end) as $m_colab |
-  (if ($m.mailbox == false) then false else true end) as $m_mbox |
+  (if ($m.gce == false) then false else true end) as $m_gce |
+  (if ($m.mailbox == true) then true else false end) as $m_mbox |
   (if ($m.freshness == false) then false else true end) as $m_fresh |
 
   ($raw_cfg.colors | as_obj) as $col |
@@ -1425,50 +1585,10 @@ JQ_FILTER="${JQ_DISP_LEN}${JQ_COL_HELPERS}"'
     elif ($gcp_tpm_60 == 0 and $gcp_rpm_60 == 0) then ["○", "base", false]
     else ["●", "base", false] end
   ) as $gcp_meta |
-  {
-    cap_id: "gcp",
-    icon: $gcp_meta[0],
-    parts: (
-      if $adc_ok == false then
-        (if $narrow_4x2 then
-          [{t: "GCP ", r: "lbl"}, {t: "!ADC", r: "acc"}]
-         else
-          [{t: "GCP ", r: "lbl"}, {t: "!ADC · \($gcp_procs)p", r: "acc"}]
-         end)
-      elif ($gcp_tpm_60 == 0 and $gcp_rpm_60 == 0) then
-        (if $narrow_4x2 then
-          [{t: "GCP ", r: "lbl"}, {t: "Idle·\($gcp_procs)p", r: "val"}]
-         else
-          [{t: "GCP ", r: "lbl"}, {t: "Idle · \($gcp_procs)p", r: "val"}]
-         end)
-      elif $narrow_4x2 then
-        [{t: "GCP ", r: "lbl"}, {t: "\($gcp_tpm_txt)·\($gcp_rpm_60)r", r: (if $gcp_meta[2] then "acc" else "val" end)}]
-      else
-        [{t: "GCP ", r: "lbl"}, {t: "\($gcp_tpm_txt)·\($gcp_rpm_60)r · \($gcp_procs)p", r: (if $gcp_meta[2] then "acc" else "val" end)}]
-      end
-    ),
-    slot: $gcp_meta[1],
-    tint: $gcp_meta[2]
-  } as $gcp_pill |
   ((($u.burn | as_obj).by_channel | as_obj).gcp | as_obj) as $gcp_ch |
   ($gcp_ch.tokens_1h // 0) as $gcp_b1h |
   ($gcp_ch.tokens_24h // 0) as $gcp_b24h |
   "\(fmt_tok($gcp_b1h))/\(fmt_tok($gcp_b24h))" as $gcp_b_txt |
-  {
-    cap_id: "gcp_burn",
-    icon: (if $gcp_proj_mismatch then "▲" else "◆" end),
-    parts: (
-      if $gcp_proj_mismatch then
-        [{t: "!proj ", r: "acc"}, {t: $gcp_b_txt, r: "val"}]
-      elif $wide_rich and $gcp_proj_short != "" then
-        [{t: "\($gcp_proj_short) ", r: "lbl"}, {t: $gcp_b_txt, r: "val"}]
-      else
-        [{t: "GCPΣ ", r: "lbl"}, {t: $gcp_b_txt, r: "val"}]
-      end
-    ),
-    slot: (if $gcp_proj_mismatch then "warn" else "base" end),
-    tint: $gcp_proj_mismatch
-  } as $gcp_burn_pill |
 
 '
 
@@ -1538,21 +1658,20 @@ JQ_COMPACT='
     ) |
     (
       (if $m_sess and ($pc != null) then [{t: "\($pc)·\($gc // 0)", r: "val"}] else [] end) +
-      (if $m_colab and ((($clb != "") and ($clb != "NOT_CONFIGURED")) or (($gce // 0) > 0)) then
+      (if $m_colab and ($clb != "") and ($clb != "NOT_CONFIGURED") then
         (if ($m_sess and ($pc != null)) then [{t: "·", r: "lbl"}] else [] end) +
-        (if ($clb != "") and ($clb != "NOT_CONFIGURED") then
-          (if $clb == "ONLINE" then [{t: "Colab ", r: "lbl"}, {t: ((if $idle != null then "\(($idle / 60) | floor)m" else "ON" end) + (if $clb_cu_txt != "" then "·CU\($clb_cu_txt)" else "" end)), r: "val"}]
-           elif $clb == "STOPPED" then [{t: "Colab ", r: "lbl"}, {t: "OFF", r: "lbl"}]
-           elif $clb == "STALE_OFFLINE" then [{t: "Colab!", r: "acc"}]
-           elif $clb == "DEGRADED" then [{t: (if $err_kind == "rate_limit" then "Colab LIM" else "Colab ERR" end), r: "acc"}]
-           else [{t: "Colab \($clb)", r: "acc"}] end) +
-          (if ($gce // 0) > 0 then [{t: " G\($gce)\(if $gce_spot then "·S" else "" end)\(if $gce_up_txt != "" then "(\($gce_up_txt))" else "" end)", r: "acc"}] else [] end)
-         else
-          [{t: "GCE:\($gce)\(if $gce_spot then "·S" else "" end)\(if $gce_up_txt != "" then "(\($gce_up_txt))" else "" end)", r: "acc"}]
-         end)
+        (if $clb == "ONLINE" then [{t: "Colab ", r: "lbl"}, {t: ((if $idle != null then "\(($idle / 60) | floor)m" else "ON" end) + (if $clb_cu_txt != "" then "·CU\($clb_cu_txt)" else "" end)), r: "val"}]
+         elif $clb == "STOPPED" then [{t: "Colab ", r: "lbl"}, {t: "OFF", r: "lbl"}]
+         elif $clb == "STALE_OFFLINE" then [{t: "Colab!", r: "acc"}]
+         elif $clb == "DEGRADED" then [{t: (if $err_kind == "rate_limit" then "Colab LIM" else "Colab ERR" end), r: "acc"}]
+         else [{t: "Colab \($clb)", r: "acc"}] end)
+       else [] end) +
+      (if $m_gce and (($gce // 0) > 0) then
+        (if (($m_sess and ($pc != null)) or ($m_colab and ($clb != "") and ($clb != "NOT_CONFIGURED"))) then [{t: "·", r: "lbl"}] else [] end) +
+        [{t: "GCE \($gce)\(if $gce_spot then "·S" else "" end)\(if $gce_up_txt != "" then "(\($gce_up_txt))" else "" end)", r: "acc"}]
        else [] end) +
       (if $m_mbox and ($mt != null) and ($clb != "NOT_CONFIGURED") then
-        (if (($m_sess and ($pc != null)) or ($m_colab and ((($clb != "") and ($clb != "NOT_CONFIGURED")) or (($gce // 0) > 0)))) then [{t: "·", r: "lbl"}] else [] end) +
+        (if (($m_sess and ($pc != null)) or ($m_colab and ($clb != "") and ($clb != "NOT_CONFIGURED")) or ($m_gce and (($gce // 0) > 0))) then [{t: "·", r: "lbl"}] else [] end) +
         (if $m_stale and ($mt == 0) and ($mf == 0) and ($md == 0) then [{t: "Q!", r: "acc"}]
          elif ($mf // 0) > 0 or $mu > 0 then [{t: "Q\($mt) ", r: "lbl"}, {t: "\(if ($mf // 0) > 0 then "\($mf)F" else "" end)\(if $mu > 0 then "\($mu)U" else "" end)", r: "acc"}]
          else [{t: "Q", r: "lbl"}, {t: "\($mt)", r: "val"}] end)
@@ -1567,8 +1686,8 @@ JQ_COMPACT='
        else [] end)
     ) as $p3_parts |
     (
-      if (($mf // 0) > 0 or ($gce // 0) > 0 or $clb == "STALE_OFFLINE") then ["▲", "alert", true]
-      elif ($clb == "DEGRADED" or $mu > 0 or $m_stale) then ["▲", "warn", true]
+      if ($m_mbox and (($mf // 0) > 0)) or ($m_gce and (($gce // 0) > 0)) or $clb == "STALE_OFFLINE" then ["▲", "alert", true]
+      elif ($clb == "DEGRADED" or ($m_mbox and ($mu > 0 or $m_stale))) then ["▲", "warn", true]
       elif $clb == "ONLINE" then ["●", "ok", false]
       else ["·", "base", false] end
     ) as $p3_meta |
@@ -1576,13 +1695,57 @@ JQ_COMPACT='
 '
 
 JQ_MAIN='
+  def main_items($split_rich):
+  ($wide_rich or $split_rich) as $rich_metrics |
+  ($use_adaptive_2row and ($eff_cols <= 95) and ($split_rich | not)) as $short_pct |
+  ($eff_cols < 66 or ($eff_cols < 86 and ($split_rich | not))) as $tight_quota |
+  {
+    cap_id: "gcp",
+    icon: $gcp_meta[0],
+    parts: (
+      if $adc_ok == false then
+        (if ($narrow_4x2 and ($split_rich | not)) then
+          [{t: "GCP ", r: "lbl"}, {t: "!ADC", r: "acc"}]
+         else
+          [{t: "GCP ", r: "lbl"}, {t: "!ADC · \($gcp_procs)p", r: "acc"}]
+         end)
+      elif ($gcp_tpm_60 == 0 and $gcp_rpm_60 == 0) then
+        (if ($narrow_4x2 and ($split_rich | not)) then
+          [{t: "GCP ", r: "lbl"}, {t: "Idle·\($gcp_procs)p", r: "val"}]
+         else
+          [{t: "GCP ", r: "lbl"}, {t: "Idle · \($gcp_procs)p", r: "val"}]
+         end)
+      elif ($narrow_4x2 and ($split_rich | not)) then
+        [{t: "GCP ", r: "lbl"}, {t: "\($gcp_tpm_txt)·\($gcp_rpm_60)r", r: (if $gcp_meta[2] then "acc" else "val" end)}]
+      else
+        [{t: "GCP ", r: "lbl"}, {t: "\($gcp_tpm_txt)·\($gcp_rpm_60)r · \($gcp_procs)p", r: (if $gcp_meta[2] then "acc" else "val" end)}]
+      end
+    ),
+    slot: $gcp_meta[1],
+    tint: $gcp_meta[2]
+  } as $gcp_pill |
+  {
+    cap_id: "gcp_burn",
+    icon: (if $gcp_proj_mismatch then "▲" else "◆" end),
+    parts: (
+      if $gcp_proj_mismatch then
+        [{t: "!proj ", r: "acc"}, {t: $gcp_b_txt, r: "val"}]
+      elif $rich_metrics and $gcp_proj_short != "" then
+        [{t: "\($gcp_proj_short) ", r: "lbl"}, {t: $gcp_b_txt, r: "val"}]
+      else
+        [{t: "GCPΣ ", r: "lbl"}, {t: $gcp_b_txt, r: "val"}]
+      end
+    ),
+    slot: (if $gcp_proj_mismatch then "warn" else "base" end),
+    tint: $gcp_proj_mismatch
+  } as $gcp_burn_pill |
   [] |
   if $m_ctx then
     if $ctx != null then
       (($ctx | round)) as $cp |
       (if $cp >= 90 then "alert" elif $cp >= 75 then "warn" else "ctx" end) as $ctx_slot |
-      (if ($ind == "bar") or $wide_rich then
-        [{t: (if $wide_rich then $L.context else $L.ctx end), r: "lbl"}, {t: "\($cp)% ", r: "val"}, {t: bar6($cp), r: "acc"}]
+      (if ($ind == "bar") or $rich_metrics then
+        [{t: (if $rich_metrics then $L.context else $L.ctx end), r: "lbl"}, {t: "\($cp)% ", r: "val"}, {t: bar6($cp), r: "acc"}]
        else
         [{t: $L.ctx, r: "lbl"}, {t: "\($cp)%", r: "val"}]
        end) as $c_parts |
@@ -1610,7 +1773,7 @@ JQ_MAIN='
       parts: (
         [{t: $L.cache, r: "lbl"}, {t: "\(pct_str($cache_hit; $short_pct))%", r: "val"}] +
         (if $cmeta[1] != "" then [{t: $cmeta[1], r: "acc"}]
-         elif $wide_rich and ($cache_age != null) then [{t: $L.live_tag, r: "lbl"}]
+         elif $rich_metrics and ($cache_age != null) then [{t: $L.live_tag, r: "lbl"}]
          else [] end)
       ),
       slot: $cmeta[0],
@@ -1631,9 +1794,9 @@ JQ_MAIN='
     . + [{
       cap_id: "speed",
       icon: "▸",
-      parts: (if $wide_rich then
+      parts: (if $rich_metrics then
                 [{t: $L.speed, r: "lbl"}, {t: "\($live_tps) tok/s", r: "val"}]
-              elif $narrow_4x2 then
+              elif ($narrow_4x2 and ($split_rich | not)) then
                 [{t: "\($live_tps)t/s", r: "val"}]
               elif $use_adaptive_2row then
                 [{t: $L.speed, r: "lbl"}, {t: "\($live_tps)t/s", r: "val"}]
@@ -1647,7 +1810,7 @@ JQ_MAIN='
     . + [{
       cap_id: "speed",
       icon: "▸",
-      parts: (if $narrow_4x2 then [{t: "--", r: "lbl"}] else [{t: $L.speed, r: "lbl"}, {t: "--", r: "lbl"}] end),
+      parts: (if ($narrow_4x2 and ($split_rich | not)) then [{t: "--", r: "lbl"}] else [{t: $L.speed, r: "lbl"}, {t: "--", r: "lbl"}] end),
       slot: "muted",
       tint: false
     }]
@@ -1657,7 +1820,7 @@ JQ_MAIN='
     if $is_gcp_mode then
       . + [$gcp_pill]
     elif $pro5 != null or $prowk != null or $cla5 != null or $cla != null then
-      ($use_adaptive_2row and ($eff_cols < 155) and ($q_prec != "int")) as $compact_gem_lbl |
+      ($use_adaptive_2row and ($rich_metrics | not) and ($q_prec != "int")) as $compact_gem_lbl |
       (
         if $compact_gem_lbl then
           (if $pro5 != null then
@@ -1681,7 +1844,7 @@ JQ_MAIN='
             $g_rst +
             (if $ind == "bar" then [{t: " \(bar6($pro5))", r: "acc"}] else [] end)
            else [{t: "Gemini ", r: "lbl"}, {t: "5h:--", r: "val"}] + $g_rst end) +
-          (if $prowk != null then [{t: " · Wk:", r: "lbl"}, {t: "\(quota_str($prowk; $q_prec; ($short_pct and $q_prec == "int")))%", r: "val"}] else [{t: " · Wk:--", r: "lbl"}] end)
+          (if $prowk != null then [{t: " · Wk:", r: "lbl"}, {t: "\(quota_str($prowk; $q_prec; ($short_pct and $q_prec == "int")))%", r: "val"}] else [{t: " · Wk:", r: "lbl"}, {t: "--", r: "val"}] end)
         end
       ) as $g_parts |
       (if ($pro5 != null and $pro5 < 20) then "alert"
@@ -1707,9 +1870,9 @@ JQ_MAIN='
               [{t: "Claude ", r: "lbl"}, {t: "5h:\(quota_str($cla5; $q_prec; ($short_pct and $q_prec == "int")))%", r: "val"}] +
               (if $ind == "bar" then [{t: " \(bar6($cla5))", r: "acc"}] else [] end)
              else [{t: "Claude ", r: "lbl"}, {t: "5h:--", r: "val"}] end) +
-            (if $cla != null then [{t: " · Wk:", r: "lbl"}, {t: "\(quota_str($cla; $q_prec; ($short_pct and $q_prec == "int")))%", r: "val"}] else [{t: " · Wk:--", r: "lbl"}] end)
+            (if $cla != null then [{t: " · Wk:", r: "lbl"}, {t: "\(quota_str($cla; $q_prec; ($short_pct and $q_prec == "int")))%", r: "val"}] else [{t: " · Wk:", r: "lbl"}, {t: "--", r: "val"}] end)
            end) +
-          (if $gate == "WARN_SUB" then [{t: (if $compact_gem_lbl then $L.warn_sub_c elif $use_adaptive_2row then $L.warn_sub_2 else $L.warn_sub end), r: "acc"}] else [] end)
+          (if $gate == "WARN_SUB" then [{t: (if ($compact_gem_lbl or $split_rich) then $L.warn_sub_c elif $use_adaptive_2row then $L.warn_sub_2 else $L.warn_sub end), r: "acc"}] else [] end)
         ) as $c_parts |
         (if $gate == "WARN_SUB" or ($cla_min != null and $cla_min < 20) then "alert"
          elif ($cla_min != null and $cla_min < 40) then "warn"
@@ -1753,12 +1916,12 @@ JQ_MAIN='
         end
       ) as $burn_txt |
       (
-        if $wide_rich and ($eff_sess_tok != null) and ($tok1h != null and $tok1h > 0) then
+        if $rich_metrics and ($eff_sess_tok != null) and ($tok1h != null and $tok1h > 0) then
           (if $tok1h >= 1000000 then "\(($tok1h / 1000000) | fmt1)M"
            elif $tok1h >= 1000 then "\(($tok1h / 1000) | round)K"
            else "\($tok1h)" end) as $h1_txt |
           [{t: $L.session, r: "lbl"}, {t: $burn_txt, r: "val"}, {t: " · 1h:\($h1_txt)", r: "lbl"}]
-        elif $wide_rich and ($eff_sess_tok != null) then
+        elif $rich_metrics and ($eff_sess_tok != null) then
           [{t: $L.session, r: "lbl"}, {t: $burn_txt, r: "val"}]
         else
           [{t: $L.burn, r: "lbl"}, {t: $burn_txt, r: "val"}]
@@ -1808,35 +1971,43 @@ JQ_MAIN='
     else . end
   else . end |
 
-  if $m_colab and ((($clb != "") and ($clb != "NOT_CONFIGURED")) or (($gce // 0) > 0)) then
-    if ($clb != "") and ($clb != "NOT_CONFIGURED") then
-      (
-        if $clb == "ONLINE" then
-          ["●", [{t: "Colab ", r: "lbl"}, {t: (if $wide_rich then ($L.online + (if $idle != null then "\($L.mleft_p)\(($idle / 60) | floor)\($L.mleft_s)" else "" end) + (if $clb_cu_txt != "" then " · CU:\($clb_cu_txt)" else "" end)) else ($L.on + (if $idle != null then "(\(($idle / 60) | floor)m)" else "" end)) end), r: "val"}], "ok", false]
-        elif $clb == "STOPPED" then
-          ["○", [{t: "Colab ", r: "lbl"}, {t: $L.idle, r: "lbl"}], "muted", false]
-        elif $clb == "STALE_OFFLINE" then
-          ["▲", [{t: "Colab ", r: "lbl"}, {t: $L.stale, r: "acc"}], "alert", true]
-        elif $clb == "DEGRADED" then
-          (if $err_kind == "rate_limit" then
-            ["▲", [{t: "Colab ", r: "lbl"}, {t: (if $wide_rich then $L.lim_rate else $L.lim end), r: "acc"}], "warn", true]
-           else
-            ["▲", [{t: "Colab ", r: "lbl"}, {t: (if $wide_rich then $L.to_net else $L.to end), r: "acc"}], "warn", true]
-           end)
-        else
-          ["◐", [{t: "Colab ", r: "lbl"}, {t: $clb, r: "acc"}], "warn", true]
-        end
-      ) as $cm |
-      (if ($gce // 0) > 0 then [{t: " · GCE:\($gce)\($L.gce_s)\(if $gce_spot then "·Spot" else "" end)\(if $gce_up_txt != "" then "(\($gce_up_txt))" else "" end)", r: "acc"}] else [] end) as $gce_p |
-      (if ($gce // 0) > 0 then "alert" else $cm[2] end) as $c_slot |
-      . + [{cap_id: "colab", icon: $cm[0], parts: ($cm[1] + $gce_p), slot: $c_slot, tint: ($cm[3] or (($gce // 0) > 0))}]
-    else
+  if $m_colab and ($clb != "") and ($clb != "NOT_CONFIGURED") then
+    (
+      if $clb == "ONLINE" then
+        ["●", [{t: "Colab ", r: "lbl"}, {t: (if $wide_rich then ($L.online + (if $idle != null then "\($L.mleft_p)\(($idle / 60) | floor)\($L.mleft_s)" else "" end) + (if $clb_cu_txt != "" then " · CU:\($clb_cu_txt)" else "" end)) elif $split_rich then ($L.online + (if $idle != null then " · \((($idle / 60) | floor))\($L.m_unit)" else "" end) + (if $clb_cu_txt != "" then " · CU:\($clb_cu_txt)" else "" end)) else ($L.on + (if $idle != null then "(\(($idle / 60) | floor)m)" else "" end)) end), r: "val"}], "ok", false]
+      elif $clb == "STOPPED" then
+        ["○", [{t: "Colab ", r: "lbl"}, {t: $L.idle, r: "lbl"}], "muted", false]
+      elif $clb == "STALE_OFFLINE" then
+        ["▲", [{t: "Colab ", r: "lbl"}, {t: $L.stale, r: "acc"}], "alert", true]
+      elif $clb == "DEGRADED" then
+        (if $err_kind == "rate_limit" then
+          ["▲", [{t: "Colab ", r: "lbl"}, {t: (if $rich_metrics then $L.lim_rate else $L.lim end), r: "acc"}], "warn", true]
+         else
+          ["▲", [{t: "Colab ", r: "lbl"}, {t: (if $rich_metrics then $L.to_net else $L.to end), r: "acc"}], "warn", true]
+         end)
+      else
+        ["◐", [{t: "Colab ", r: "lbl"}, {t: $clb, r: "acc"}], "warn", true]
+      end
+    ) as $cm |
+    . + [{cap_id: "colab", icon: $cm[0], parts: $cm[1], slot: $cm[2], tint: $cm[3]}]
+  else . end |
+
+  if $m_gce and ((($gce // 0) > 0) or (($clb != "") and ($clb != "NOT_CONFIGURED")) or (($gce != null) and ($clb != "NOT_CONFIGURED"))) then
+    if ($gce // 0) > 0 then
       . + [{
-        cap_id: "colab",
+        cap_id: "gce",
         icon: "▲",
-        parts: [{t: "GCE:\($gce)\($L.gce_s)\(if $gce_spot then "·Spot" else "" end)\(if $gce_up_txt != "" then "(\($gce_up_txt))" else "" end)", r: "acc"}],
+        parts: [{t: "GCE ", r: "lbl"}, {t: "\($gce)\($L.gce_s)\(if $gce_spot then "·Spot" else "" end)\(if $gce_up_txt != "" then "(\($gce_up_txt))" else "" end)", r: "acc"}],
         slot: "alert",
         tint: true
+      }]
+    else
+      . + [{
+        cap_id: "gce",
+        icon: "○",
+        parts: [{t: "GCE ", r: "lbl"}, {t: $L.q_idle, r: "lbl"}],
+        slot: "muted",
+        tint: false
       }]
     end
   else . end |
@@ -1853,7 +2024,7 @@ JQ_MAIN='
     elif $use_adaptive_2row then
       (
         if ($mf // 0) > 0 and $mt > 0 then
-          ["▲", "alert", true, (if $wide_rich then "\($mt)\($L.run) · \($mf)\($L.fail)" else "\($mt)\($L.r_s) · \($mf)\($L.f_s)" end)]
+          ["▲", "alert", true, (if $rich_metrics then "\($mt)\($L.run) · \($mf)\($L.fail)" else "\($mt)\($L.r_s) · \($mf)\($L.f_s)" end)]
         elif ($mf // 0) > 0 then
           ["▲", "alert", true, "\($mf)\($L.fail)"]
         elif $mt > 0 then
@@ -1862,7 +2033,7 @@ JQ_MAIN='
           ["·", "base", false, $L.q_idle]
         end
       ) as $qm2 |
-      (if $wide_rich and ($md > 0) then [{t: " · \($md)\($L.done)", r: "lbl"}]
+      (if $rich_metrics and ($md > 0) then [{t: " · \($md)\($L.done)", r: "lbl"}]
        elif $m_fresh and ($max_age >= 180) and ($max_age < 999999) and ((($cloud_ok | not) and ($clb == "DEGRADED")) | not)
        then [{t: " · \(($max_age / 60) | floor)\($L.m_unit)", r: "lbl"}]
        else [] end) as $inline_age |
@@ -1906,20 +2077,36 @@ JQ_MAIN='
       end
     ) as $ft |
     . + [{cap_id: "freshness", icon: "", parts: [{t: $ft, r: "lbl"}], slot: "muted", tint: false}]
-  else . end
+  else . end;
+  if ($use_adaptive_2row and ($eff_cols >= 66) and ($eff_cols < 86)) then
+    (main_items(false)) as $std_items |
+    (pack_matrix_rows($std_items; $eff_cols; $auto_wrap; $base_sep_w; $wide_matrix_style; $narrow_matrix_style; false)) as $probe |
+    if $probe.mode == "4x2" then
+      (main_items(true)) as $rich_4x2 |
+      (pack_matrix_rows($rich_4x2; $eff_cols; $auto_wrap; $base_sep_w; $wide_matrix_style; $narrow_matrix_style; false)) as $probe_rich |
+      if $probe_rich.mode == "4x2" then $rich_4x2 else $std_items end
+    else $std_items end
+  else
+    main_items(false)
+  end
 '
 
 JQ_TAIL=' |
-  (if ($eff_style == "minimal") then " | " elif $wide_rich or ($narrow_4x2 and ($eff_cols >= 54)) then "  " elif ($use_compact or $use_adaptive_2row) then " " else "  " end) as $base_sep |
-  ($base_sep | disp_len) as $base_sep_w |
-  (if $use_adaptive_2row then pack_matrix_rows(.; $eff_cols; $auto_wrap; $base_sep_w; $eff_style; ($wide_rich or ($eff_cols >= 86)))
+  (if $use_adaptive_2row then pack_matrix_rows(.; $eff_cols; $auto_wrap; $base_sep_w; $wide_matrix_style; $narrow_matrix_style; ($wide_rich or ($eff_cols >= 86)))
    else {mode: "flow", rows: pack_rows(.; $eff_cols; $auto_wrap; $base_sep_w; $eff_style)} end) as $grid_res |
   ($grid_res.mode) as $grid_mode |
   ($grid_res.rows) as $rows |
   ($grid_mode == "2x4" or $grid_mode == "4x2") as $is_matrix |
-  (if ($eff_style == "minimal") then " | " elif $wide_rich or ($grid_mode == "4x2" and ($eff_cols >= 54)) then "  " elif ($grid_mode == "4x2") then " " else $base_sep end) as $sep |
+  (
+    if $grid_mode == "2x4" then $wide_matrix_style
+    elif $grid_mode == "4x2" then $narrow_matrix_style
+    elif ($grid_mode == "flow" and $narrow_4x2) then $narrow_matrix_style
+    else $eff_style
+    end
+  ) as $render_style |
+  ($render_style == "capsule" or $render_style == "pill" or $render_style == "powerline") as $render_is_solid |
+  (if ($render_style == "minimal") then " | " elif $wide_rich or ($grid_mode == "4x2" and ($eff_cols >= 54)) then "  " elif ($grid_mode == "4x2") then " " else $base_sep end) as $sep |
   ($sep | disp_len) as $sep_w |
-  (if $eff_style == "capsule" and $narrow_4x2 then "outline" else $eff_style end) as $render_style |
   [
     range(0; ($rows | length)) as $ri |
     ($rows[$ri]) as $row |
@@ -1944,7 +2131,7 @@ JQ_TAIL=' |
   ] as $rendered_rows |
   (
     if $is_matrix then
-      ([ $rows[0][] | cap_width(.; $eff_style) ] | add) + ((($rows[0] | length) - 1) * $sep_w)
+      ([ $rows[0][] | cap_width(.; $render_style) ] | add) + ((($rows[0] | length) - 1) * $sep_w)
     else 0 end
   ) as $grid_w |
   (if $has_tc then "\u001b[38;2;54;59;69m" + repeat_str("─"; $grid_w) + rst else repeat_str("-"; $grid_w) end) as $top_rule |
@@ -1952,13 +2139,13 @@ JQ_TAIL=' |
   (
     if $grid_mode == "4x2" and (($rendered_rows | length) >= 3) then
       (if ($rendered_rows | length) >= 4 then 2 else 1 end) as $split_idx |
-      "\n" as $pair_join |
+      (if $line_gap and $render_is_solid then "\n\n" else "\n" end) as $pair_join |
       ($rendered_rows[0:$split_idx] | join($pair_join)) +
       (if $line_gap then "\n\($mid_rule)\n" else "\n" end) +
       ($rendered_rows[$split_idx:] | join($pair_join))
     else
       (if $is_matrix and $line_gap then "\n\($mid_rule)\n"
-       elif $line_gap and ($narrow_4x2 | not) and (($rendered_rows | length) > 1) and (($rendered_rows | length) <= 4) then "\n\n"
+       elif $line_gap and (($narrow_4x2 | not) or $render_is_solid) and (($rendered_rows | length) > 1) and (($rendered_rows | length) <= 4) then "\n\n"
        else "\n" end) as $row_join |
       ($rendered_rows | join($row_join))
     end

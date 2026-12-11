@@ -126,7 +126,7 @@ class TestShellScripts(unittest.TestCase):
             self.assertIn("◕ Claude 5h:70.35% · Wk:85.17%", plain_lines[3])
             self.assertIn("◆ Session 4.4K · 1h:1.8M", plain_lines[3])
             self.assertIn("● Colab ONLINE · 44m left", plain_lines[3])
-            self.assertIn("▲ Queue 2 Run · 1 Fail", plain_lines[3])
+            self.assertIn("○ GCE Idle", plain_lines[3])
             self.assertLess(elapsed_ms, 250.0)
 
             # 91-col split with density="auto": 4-col aligned frosted matrix + faint top/mid hairline dividers
@@ -150,7 +150,7 @@ class TestShellScripts(unittest.TestCase):
             self.assertIn("Claude 70.35%·85.17%", plain_lines_91[3])
             self.assertIn("◆ Burn 4.4K", plain_lines_91[3])
             self.assertIn("Colab ON(44m)", plain_lines_91[3])
-            self.assertIn("Queue 2R · 1F", plain_lines_91[3])
+            self.assertIn("GCE Idle", plain_lines_91[3])
             self.assertNotIn("live", plain_91)
 
             # Cold cache (+5 chars) + Arg·Cla at 91 cols stays 4-line 2x4 slate-blue glass matrix via compact rescue
@@ -193,9 +193,9 @@ class TestShellScripts(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            # Switch secondary_metric="reset" & idle queue -> displays Reset countdown and Queue Idle (suppresses UNV noise)
+            # Switch secondary_metric="reset" & opt-in mailbox with idle queue -> displays Reset countdown and Queue Idle (suppresses UNV noise)
             (fake_home / ".agents" / "statusline_config.json").write_text(
-                json.dumps({"secondary_metric": "reset"}), encoding="utf-8"
+                json.dumps({"secondary_metric": "reset", "modules": {"mailbox": True, "gce": False}}), encoding="utf-8"
             )
             (cache_dir / "cloud_snapshot.json").write_text(
                 json.dumps({"colab_state": "ONLINE", "idle_remaining_seconds": 2685, "mailbox_tasks_count": 0, "mailbox_failed_count": 0, "mailbox_unverified_count": 3}),
@@ -250,8 +250,8 @@ class TestShellScripts(unittest.TestCase):
             self.assertEqual(len({len(ln) for ln in plain_60}), 1)
             self.assertEqual(len(plain_60[0]), 58)
             self.assertIn("]  [", plain_60[0])
+            self.assertIn("[ ◑ Gemini 57%·88%", plain_60[0])
             self.assertIn("[ ▸ 180t/s", plain_60[1])
-            self.assertIn("[ ◑ Gemini 57%·88%", plain_60[1])
 
             # 46-col narrow Rex sidebar / mobile (FAIZ_TERM_WIDTH=46): stays strictly 5-line 4x2 aligned slate-blue outline (locked 36c)
             env_46 = {**env, "FAIZ_TERM_WIDTH": "46"}
@@ -266,12 +266,13 @@ class TestShellScripts(unittest.TestCase):
             plain_46 = re.sub(r"\x1b\[[0-9;]*m", "", out_46).splitlines()
             self.assertEqual(len({len(ln) for ln in plain_46}), 1)
             self.assertLessEqual(len(plain_46[0]), 43)
-            self.assertIn("[ ◑ Gem 57·88%", plain_46[1])
+            self.assertIn("[ ◑ Gem 57·88%", plain_46[0])
+            self.assertIn("[ ◕ Cla 70·85%", plain_46[1])
 
             # Per-capsule independent color override via capsule_colors (and CLI config command)
             cli_env = {**env, "PYTHONPATH": str(REPO_ROOT / "src")}
             subprocess.run(
-                [sys.executable, "-m", "faiz_dash", "config", "--capsule-color", "gemini=green", "--capsule-color", "mailbox=red"],
+                [sys.executable, "-m", "faiz_dash", "config", "--capsule-color", "gemini=green", "--capsule-color", "gce=red"],
                 env=cli_env,
                 capture_output=True,
                 check=True,
@@ -280,9 +281,9 @@ class TestShellScripts(unittest.TestCase):
             out_cap = res_cap.stdout.decode("utf-8", errors="replace")
             cap_lines = out_cap.splitlines()
             self.assertIn("84;108;150", cap_lines[0])
-            self.assertNotIn("78;132;98", cap_lines[0])
-            self.assertIn("78;132;98", cap_lines[1])   # Gemini overridden to green border
-            self.assertIn("162;82;84", cap_lines[4])   # Queue overridden to red border
+            self.assertIn("78;132;98", cap_lines[0])    # Gemini (Row 0 right) overridden to green border
+            self.assertNotIn("78;132;98", cap_lines[1])
+            self.assertIn("162;82;84", cap_lines[4])    # GCE (Row 3 right) overridden to red border
 
             # Explicit density="expanded" with custom row_colors on 110-col split wraps cleanly onto 2 frosted rows (Blue / Green)
             (fake_home / ".agents" / "statusline_config.json").write_text(
@@ -298,7 +299,7 @@ class TestShellScripts(unittest.TestCase):
             self.assertNotIn("27;52;38", parts[0])
             self.assertIn("27;52;38", parts[1])
             self.assertNotIn("35;45;64", parts[1])
-            self.assertIn("2Q·1F", parts[1])
+            self.assertIn("GCE Idle", re.sub(r"\x1b\[[0-9;]*m", "", parts[1]))
 
             # Explicit density="expanded" on 190-col wide renders single-row expanded capsules with freshness
             res_exp_wide = subprocess.run([str(STATUSLINE_SH)], input=payload, env=env, capture_output=True, check=True)
@@ -308,7 +309,7 @@ class TestShellScripts(unittest.TestCase):
             self.assertNotIn("\n", plain_exp_wide)
             self.assertIn("▸ 180t/s", plain_exp_wide)
             self.assertIn("◕ Claude 5h:70.35% · Wk:85.17%", plain_exp_wide)
-            self.assertIn("▲ Queue 2Q·1F", plain_exp_wide)
+            self.assertIn("○ GCE Idle", plain_exp_wide)
             self.assertIn("live", plain_exp_wide)
 
     def test_statusline_custom_config_zh_and_degraded_tag(self) -> None:
@@ -916,7 +917,7 @@ esac
             self.assertEqual(len(plain_180_lines[1]), 178)
             self.assertIn("Gemini 5h:0.00% · Wk:17.11%", plain_180_lines[1])
             self.assertIn("Claude 5h:70.35% · Wk:85.17% Sub!", plain_180_lines[3])
-            self.assertIn("Queue 2 Fail", plain_180_lines[3])
+            self.assertIn("GCE Idle", plain_180_lines[3])
 
             # At 60 columns (5-line 4x2 narrow outline matrix), renders concise Gemini & Claude without rainbow fills
             env_60 = {**env, "FAIZ_TERM_WIDTH": "60"}
@@ -930,8 +931,8 @@ esac
             plain_60_lines = re.sub(r"\x1b\[[0-9;]*m", "", out_60).splitlines()
             self.assertEqual(len({len(ln) for ln in plain_60_lines}), 1)
             self.assertEqual(len(plain_60_lines[0]), 58)
-            self.assertIn("[ ○ Gemini 0%·17%", plain_60_lines[1])
-            self.assertIn("[ ▲ Claude 70%·85%", plain_60_lines[3])
+            self.assertIn("[ ○ Gemini 0%·17%", plain_60_lines[0])
+            self.assertIn("[ ▲ Claude 70%·85%", plain_60_lines[1])
 
             # Appending turns incrementally updates single-session Burn to 2-decimal M
             with t_file.open("a", encoding="utf-8") as fh:
@@ -1081,7 +1082,7 @@ esac
             lines_46 = plain_46.splitlines()
             self.assertEqual(len(lines_46), 5)
             self.assertEqual(len({len(ln) for ln in lines_46}), 1)
-            self.assertIn("Cla ", lines_46[3])
+            self.assertIn("Cla ", lines_46[1])
 
             # 4. Expanded mode (180 cols): single Claude capsule + WARN_PRO, plus capsule_colors.claude override
             cfg_file.write_text(json.dumps({"density": "expanded", "capsule_colors": {"claude": "green"}}), encoding="utf-8")
@@ -1792,7 +1793,7 @@ esac
             )
             res = subprocess.run([str(STATUSLINE_SH)], input=b'{"context_window":{"used_percentage":10}}', env=env, capture_output=True, check=True)
             plain = re.sub(r"\x1b\[[0-9;]*m", "", res.stdout.decode("utf-8", errors="replace"))
-            self.assertIn("GCE:1·Spot(2h00m)", plain)
+            self.assertIn("GCE 1·Spot(2h00m)", plain)
             self.assertIn("CU:484.3", plain)
 
     def test_statusline_gcp_mode_isolated_2x4_compact_and_60s_rpm_tpm(self) -> None:
@@ -1874,7 +1875,7 @@ esac
             # ch_map self-sync log was written for this transcript
             self.assertTrue(any((cache_dir / "ch_map").glob("*.log")))
 
-            # 2. 91/100/125/154/156 cols: aligned 2x4, never drops to flow
+            # 2. 91/100/125/154/156 cols: aligned 2x4, never drops to flow; >=120 unlocks <proj_short>
             for w in ("91", "100", "125", "154", "156"):
                 res_w = subprocess.run([str(STATUSLINE_SH)], input=payload, env={**env, "FAIZ_TERM_WIDTH": w}, capture_output=True, check=True)
                 plain_w = re.sub(r"\x1b\[[0-9;]*m", "", res_w.stdout.decode("utf-8", errors="replace"))
@@ -1883,7 +1884,8 @@ esac
                 self.assertNotIn("Gemini", plain_w)
                 self.assertNotIn("Claude", plain_w)
                 self.assertIn("GCP 100K·4r · 2p", lines_w[1])
-                self.assertIn("GCPΣ 1.3M/8.4M", lines_w[3])
+                expected_burn = "GCPΣ 1.3M/8.4M" if int(w) < 120 else "gcp-compute-d… 1.3M/8.4M"
+                self.assertIn(expected_burn, lines_w[3])
 
             # 3. Compact mode: emits only GCP rate pill (no Gem, no Cla, no GCPΣ)
             cfg_file.write_text(json.dumps({"density": "compact"}), encoding="utf-8")
@@ -2215,8 +2217,7 @@ esac
                 plain = re.sub(r"\x1b\[[0-9;]*m", "", res.stdout.decode("utf-8", errors="replace"))
                 lines = plain.splitlines()
                 self.assertEqual(len(lines), 4, msg=f"width={w} dropped out of 2x4:\n{plain}")
-                expected_gcp = "● G 124K·1r · 2p" if w == "100" else "● GCP 124K·1r · 2p"
-                self.assertIn(expected_gcp, lines[1])
+                self.assertIn("● GCP 124K·1r · 2p", lines[1])
 
     def test_statusline_pure_gcp_gce_spot_renders_and_polls_no_pty_without_colab(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2264,7 +2265,7 @@ esac
             env.pop("FAIZ_STATUSLINE_NO_BG", None)
             res = subprocess.run([str(STATUSLINE_SH)], input=b'{"context_window":{"used_percentage":15}}', env=env, capture_output=True, check=True)
             plain = re.sub(r"\x1b\[[0-9;]*m", "", res.stdout.decode("utf-8", errors="replace"))
-            self.assertIn("▲ GCE:1·Spot(2h00m)", plain)
+            self.assertIn("▲ GCE 1·Spot(2h00m)", plain)
             deadline = time.monotonic() + 1.5
             while not marker.exists() and time.monotonic() < deadline:
                 time.sleep(0.05)
@@ -2466,6 +2467,298 @@ esac
             plain_ol = re.sub(r"\x1b\[[0-9;]*m", "", res_ol.stdout.decode("utf-8", errors="replace")).splitlines()
             self.assertEqual(len(plain_ol), 5)
             self.assertIn("[ ", plain_ol[0])
+
+            # 5. Dual-pane desktop split (82c/84c): 2x4 with mid-rule keeps filled 48;2 capsule; 4x2 or gapless fallback stays outline
+            cfg_file.write_text(json.dumps({"style": "capsule", "density": "auto", "line_gap": True}), encoding="utf-8")
+            (cache_dir / "usage_snapshot.json").write_text(json.dumps(u_normal), encoding="utf-8")
+            (cache_dir / "cloud_snapshot.json").write_text(json.dumps(c_normal), encoding="utf-8")
+            for split_w in (82, 84):
+                res_gcp_split = subprocess.run(
+                    [str(STATUSLINE_SH)],
+                    input=payload,
+                    env={**base_env, "AGY_ADC_AUTH": "1", "FAIZ_TRANSCRIPT_PATH": str(t_live), "FAIZ_TERM_WIDTH": str(split_w)},
+                    capture_output=True,
+                    check=True,
+                )
+                out_gcp_split = res_gcp_split.stdout.decode("utf-8", errors="replace")
+                plain_gcp_split = re.sub(r"\x1b\[[0-9;]*m", "", out_gcp_split)
+                lines_gcp_split = plain_gcp_split.splitlines()
+                self.assertEqual(len(lines_gcp_split), 4, msg=f"w={split_w} GCP should pack 2x4: {lines_gcp_split}")
+                self.assertIn("\x1b[48;2;", out_gcp_split)
+                self.assertNotIn("[ ", plain_gcp_split)
+
+            (cache_dir / "usage_snapshot.json").write_text(json.dumps(u_worst), encoding="utf-8")
+            (cache_dir / "cloud_snapshot.json").write_text(json.dumps(c_worst), encoding="utf-8")
+            res_sub_split = subprocess.run(
+                [str(STATUSLINE_SH)],
+                input=payload,
+                env={**base_env, "FAIZ_TRANSCRIPT_PATH": str(t_cold), "FAIZ_TERM_WIDTH": "82"},
+                capture_output=True,
+                check=True,
+            )
+            out_sub_split = res_sub_split.stdout.decode("utf-8", errors="replace")
+            plain_sub_split = re.sub(r"\x1b\[[0-9;]*m", "", out_sub_split)
+            self.assertEqual(len(plain_sub_split.splitlines()), 5)
+            self.assertNotIn("\x1b[48;2;", out_sub_split)
+            self.assertIn("[ ", plain_sub_split)
+
+            (cache_dir / "usage_snapshot.json").write_text(json.dumps(u_normal), encoding="utf-8")
+            (cache_dir / "cloud_snapshot.json").write_text(json.dumps(c_normal), encoding="utf-8")
+
+            cfg_file.write_text(json.dumps({"style": "capsule", "density": "auto", "line_gap": False}), encoding="utf-8")
+            res_2x4_nogap = subprocess.run(
+                [str(STATUSLINE_SH)],
+                input=payload,
+                env={**base_env, "AGY_ADC_AUTH": "1", "FAIZ_TRANSCRIPT_PATH": str(t_live), "FAIZ_TERM_WIDTH": "84"},
+                capture_output=True,
+                check=True,
+            )
+            out_2x4_nogap = res_2x4_nogap.stdout.decode("utf-8", errors="replace")
+            plain_2x4_nogap = re.sub(r"\x1b\[[0-9;]*m", "", out_2x4_nogap)
+            self.assertEqual(len(plain_2x4_nogap.splitlines()), 3)
+            self.assertNotIn("\x1b[48;2;", out_2x4_nogap)
+            self.assertIn("[ ", plain_2x4_nogap)
+
+            # 6. Split-screen 4x2 rich telemetry (78c/80c): unlocks full labels, 1dp/2dp precision, bars, 1h burn, CU, Done count, and project name
+            cfg_file.write_text(
+                json.dumps({"style": "capsule", "narrow_style": "auto", "density": "auto", "line_gap": True, "cloud": {"gcp_project": "faiz-gpu-engine"}}),
+                encoding="utf-8",
+            )
+            u_rich = {
+                "sub_5h_pct": 94.37,
+                "sub_wk_pct": 22.15,
+                "claude_5h_pct": 100.0,
+                "claude_wk_pct": 50.0,
+                "sub_count": 2,
+                "gcp_count": 2,
+                "tokens_1h": 1240000,
+                "pty_fetched_epoch": int(now),
+                "burn": {"by_channel": {"gcp": {"tokens_1h": 2300000, "tokens_24h": 16000000}}},
+            }
+            c_rich = {
+                "colab_state": "ONLINE",
+                "idle_remaining_seconds": 2700,
+                "colab_balance_cu": 484.3,
+                "mailbox_tasks_count": 0,
+                "mailbox_failed_count": 2,
+                "mailbox_done_count": 19,
+                "adc_ok": True,
+            }
+            (cache_dir / "usage_snapshot.json").write_text(json.dumps(u_rich), encoding="utf-8")
+            (cache_dir / "cloud_snapshot.json").write_text(json.dumps(c_rich), encoding="utf-8")
+
+            res_sub_rich = subprocess.run(
+                [str(STATUSLINE_SH)],
+                input=payload,
+                env={**base_env, "FAIZ_TRANSCRIPT_PATH": str(t_live), "FAIZ_TERM_WIDTH": "80"},
+                capture_output=True,
+                check=True,
+            )
+            plain_sub_rich = re.sub(r"\x1b\[[0-9;]*m", "", res_sub_rich.stdout.decode("utf-8", errors="replace"))
+            lines_sub_rich = plain_sub_rich.splitlines()
+            self.assertEqual(len(lines_sub_rich), 5)
+            self.assertEqual({len(ln) for ln in lines_sub_rich}, {78})
+            self.assertIn("Context 51% ■■■□□□", lines_sub_rich[0])
+            self.assertIn("Gemini 5h:94.37% · Wk:22.15%", lines_sub_rich[0])
+            self.assertIn("Speed 35 tok/s", lines_sub_rich[1])
+            self.assertIn("Claude 5h:100.00% · Wk:50.00%", lines_sub_rich[1])
+            self.assertIn("Cache 98.0% · Live", lines_sub_rich[3])
+            self.assertIn("Colab ONLINE · 45m · CU:484.3", lines_sub_rich[3])
+            self.assertIn("Session 2.1K · 1h:1.2M", lines_sub_rich[4])
+            self.assertIn("GCE Idle", lines_sub_rich[4])
+
+            res_gcp_rich = subprocess.run(
+                [str(STATUSLINE_SH)],
+                input=payload,
+                env={**base_env, "AGY_ADC_AUTH": "1", "FAIZ_TRANSCRIPT_PATH": str(t_live), "FAIZ_TERM_WIDTH": "78"},
+                capture_output=True,
+                check=True,
+            )
+            plain_gcp_rich = re.sub(r"\x1b\[[0-9;]*m", "", res_gcp_rich.stdout.decode("utf-8", errors="replace"))
+            lines_gcp_rich = plain_gcp_rich.splitlines()
+            self.assertEqual(len(lines_gcp_rich), 5)
+            self.assertEqual({len(ln) for ln in lines_gcp_rich}, {76})
+            self.assertIn("GCP 100K·1r · 2p", lines_gcp_rich[0])
+            self.assertIn("faiz-gpu-engi… 2.3M/16.0M", lines_gcp_rich[1])
+            self.assertIn("Colab ONLINE · 45m · CU:484.3", lines_gcp_rich[3])
+            self.assertIn("GCE Idle", lines_gcp_rich[4])
+
+            # 7. narrow_style="capsule" renders filled 48;2 capsules in 4x2 with blank spacer (7 lines, zero vertical fusion)
+            cfg_file.write_text(json.dumps({"style": "capsule", "narrow_style": "capsule", "density": "auto", "line_gap": True}), encoding="utf-8")
+            res_ncap = subprocess.run(
+                [str(STATUSLINE_SH)],
+                input=payload,
+                env={**base_env, "FAIZ_TRANSCRIPT_PATH": str(t_live), "FAIZ_TERM_WIDTH": "80"},
+                capture_output=True,
+                check=True,
+            )
+            out_ncap = res_ncap.stdout.decode("utf-8", errors="replace")
+            lines_ncap = re.sub(r"\x1b\[[0-9;]*m", "", out_ncap).splitlines()
+            self.assertEqual(len(lines_ncap), 7)
+            self.assertEqual(lines_ncap[1], "")
+            self.assertEqual(lines_ncap[5], "")
+            self.assertIn("\x1b[48;2;", out_ncap)
+            self.assertIn("Gemini 5h:94.37% · Wk:22.15%", lines_ncap[0])
+
+            # 8. CLI `faiz-dash config` supports --style outline and --narrow-style capsule
+            cli_env = {**_clean_env(), "HOME": str(fake_home), "PYTHONPATH": str(REPO_ROOT / "src")}
+            res_cli = subprocess.run(
+                [sys.executable, "-m", "faiz_dash", "config", "--style", "outline", "--narrow-style", "capsule"],
+                env=cli_env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            cli_cfg = json.loads(res_cli.stdout)
+            self.assertEqual(cli_cfg["style"], "outline")
+            self.assertEqual(cli_cfg["narrow_style"], "capsule")
+
+            # 9. Wide 140 cols with style="outline" unlocks full rich 2x4 telemetry in SUB & GCP without 48;2 fills
+            cfg_file.write_text(
+                json.dumps({"style": "outline", "density": "auto", "cloud": {"gcp_project": "faiz-gpu-engine"}}),
+                encoding="utf-8",
+            )
+            c_wide_idle = {**c_rich, "colab_state": "STOPPED"}
+            (cache_dir / "cloud_snapshot.json").write_text(json.dumps(c_wide_idle), encoding="utf-8")
+            res_wide_sub = subprocess.run(
+                [str(STATUSLINE_SH)],
+                input=payload,
+                env={**base_env, "FAIZ_TRANSCRIPT_PATH": str(t_live), "FAIZ_TERM_WIDTH": "140"},
+                capture_output=True,
+                check=True,
+            )
+            out_wide_sub = res_wide_sub.stdout.decode("utf-8", errors="replace")
+            plain_wide_sub = re.sub(r"\x1b\[[0-9;]*m", "", out_wide_sub).splitlines()
+            self.assertEqual(len(plain_wide_sub), 4)
+            self.assertEqual({len(ln) for ln in plain_wide_sub}, {138})
+            self.assertNotIn("\x1b[48;2;", out_wide_sub)
+            self.assertIn("[ ", plain_wide_sub[1])
+            self.assertIn("Context 51% ■■■□□□", plain_wide_sub[1])
+            self.assertIn("Cache 98.0% · Live", plain_wide_sub[1])
+            self.assertIn("Speed 35 tok/s", plain_wide_sub[1])
+            self.assertIn("Gemini 5h:94.37% · Wk:22.15%", plain_wide_sub[1])
+            self.assertIn("Session 2.1K · 1h:1.2M", plain_wide_sub[3])
+            self.assertIn("GCE Idle", plain_wide_sub[3])
+            self.assertIn("Claude 5h:100.00% · Wk:50.00%", plain_wide_sub[3])
+
+            res_wide_gcp = subprocess.run(
+                [str(STATUSLINE_SH)],
+                input=payload,
+                env={**base_env, "AGY_ADC_AUTH": "1", "FAIZ_TRANSCRIPT_PATH": str(t_live), "FAIZ_TERM_WIDTH": "140"},
+                capture_output=True,
+                check=True,
+            )
+            plain_wide_gcp = re.sub(r"\x1b\[[0-9;]*m", "", res_wide_gcp.stdout.decode("utf-8", errors="replace")).splitlines()
+            self.assertEqual(len(plain_wide_gcp), 4)
+            self.assertIn("GCP 100K·1r · 2p", plain_wide_gcp[1])
+            self.assertIn("faiz-gpu-engi… 2.3M/16.0M", plain_wide_gcp[3])
+
+            # 10. AS Red-Team regressions:
+            # 10a. narrow_style="capsule" overrides style="outline" and style="ghost" cleanly at w=80 (7-line filled 48;2)
+            for st in ("outline", "ghost"):
+                cfg_file.write_text(json.dumps({"style": st, "narrow_style": "capsule", "density": "auto", "line_gap": True}), encoding="utf-8")
+                res_ov_nc = subprocess.run(
+                    [str(STATUSLINE_SH)],
+                    input=payload,
+                    env={**base_env, "FAIZ_TRANSCRIPT_PATH": str(t_live), "FAIZ_TERM_WIDTH": "80"},
+                    capture_output=True,
+                    check=True,
+                )
+                out_ov_nc = res_ov_nc.stdout.decode("utf-8", errors="replace")
+                plain_ov_nc = re.sub(r"\x1b\[[0-9;]*m", "", out_ov_nc)
+                lines_ov_nc = plain_ov_nc.splitlines()
+                self.assertEqual(len(lines_ov_nc), 7, msg=f"style={st} narrow=capsule lines={lines_ov_nc}")
+                self.assertIn("\x1b[48;2;", out_ov_nc)
+                self.assertNotIn("[ ", plain_ov_nc)
+                self.assertLessEqual(max(len(ln) for ln in lines_ov_nc), 78)
+
+            # 10b. w=68 (en & zh) with indicator="bar" strips bar6 cleanly and keeps CJK display width <= 66
+            import unicodedata
+
+            def _disp_len(s: str) -> int:
+                return sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in s)
+
+            for lang in ("en", "zh"):
+                cfg_file.write_text(
+                    json.dumps({"language": lang, "style": "outline", "indicator": "bar", "density": "auto", "line_gap": True}),
+                    encoding="utf-8",
+                )
+                res_68 = subprocess.run(
+                    [str(STATUSLINE_SH)],
+                    input=payload,
+                    env={**base_env, "FAIZ_TRANSCRIPT_PATH": str(t_live), "FAIZ_TERM_WIDTH": "68"},
+                    capture_output=True,
+                    check=True,
+                )
+                plain_68 = re.sub(r"\x1b\[[0-9;]*m", "", res_68.stdout.decode("utf-8", errors="replace"))
+                lines_68 = plain_68.splitlines()
+                self.assertEqual(len(lines_68), 5)
+                self.assertNotIn("■", plain_68)
+                self.assertNotIn("□", plain_68)
+                self.assertLessEqual(max(_disp_len(ln) for ln in lines_68), 66, msg=f"lang={lang} w=68 overflow: {lines_68}")
+
+            # 10c. w=120 gentle L1 keeps rich SUB & multi-word GCP project labels while stripping (↻...) and CU:
+            u_120 = {**u_rich, "pro_5h_reset_at_epoch": int(now + 9000)}
+            c_120 = {**c_rich, "adc_project_id": "adk-demo-project", "adc_project_name": "ADK Demo Agent"}
+            (cache_dir / "usage_snapshot.json").write_text(json.dumps(u_120), encoding="utf-8")
+            (cache_dir / "cloud_snapshot.json").write_text(json.dumps(c_120), encoding="utf-8")
+            cfg_file.write_text(json.dumps({"style": "outline", "indicator": "bar", "density": "auto"}), encoding="utf-8")
+
+            res_120_sub = subprocess.run(
+                [str(STATUSLINE_SH)],
+                input=payload,
+                env={**base_env, "FAIZ_TRANSCRIPT_PATH": str(t_live), "FAIZ_TERM_WIDTH": "120"},
+                capture_output=True,
+                check=True,
+            )
+            plain_120_sub = re.sub(r"\x1b\[[0-9;]*m", "", res_120_sub.stdout.decode("utf-8", errors="replace"))
+            lines_120_sub = plain_120_sub.splitlines()
+            self.assertEqual(len(lines_120_sub), 4)
+            self.assertIn("Context 51% ■■■□□□", lines_120_sub[1])
+            self.assertIn("Gemini 5h:94.37% ■■■■■■ · Wk:22.15%", lines_120_sub[1])
+            self.assertIn("Claude 5h:100.00% ■■■■■■ · Wk:50.00%", lines_120_sub[3])
+            self.assertNotIn("(↻", plain_120_sub)
+            self.assertNotIn("CU:", plain_120_sub)
+
+            res_120_gcp = subprocess.run(
+                [str(STATUSLINE_SH)],
+                input=payload,
+                env={**base_env, "AGY_ADC_AUTH": "1", "FAIZ_TRANSCRIPT_PATH": str(t_live), "FAIZ_TERM_WIDTH": "120"},
+                capture_output=True,
+                check=True,
+            )
+            plain_120_gcp = re.sub(r"\x1b\[[0-9;]*m", "", res_120_gcp.stdout.decode("utf-8", errors="replace"))
+            lines_120_gcp = plain_120_gcp.splitlines()
+            self.assertEqual(len(lines_120_gcp), 4)
+            self.assertIn("ADK Demo Agent 2.3M/16.0M", lines_120_gcp[3])
+
+            # 10d. !proj mismatch preserved cleanly at w=78 GCP 4x2
+            res_proj_mis = subprocess.run(
+                [str(STATUSLINE_SH)],
+                input=payload,
+                env={**base_env, "AGY_ADC_AUTH": "1", "FAIZ_GCP_PROJECT": "other-proj", "FAIZ_TRANSCRIPT_PATH": str(t_live), "FAIZ_TERM_WIDTH": "78"},
+                capture_output=True,
+                check=True,
+            )
+            plain_proj_mis = re.sub(r"\x1b\[[0-9;]*m", "", res_proj_mis.stdout.decode("utf-8", errors="replace")).splitlines()
+            self.assertEqual(len(plain_proj_mis), 5)
+            self.assertIn("!proj 2.3M/16.0M", plain_proj_mis[1])
+
+            # 10e. density="compact" at w=75 stays filled capsule flow (never falls into outline 4x2)
+            cfg_file.write_text(json.dumps({"style": "capsule", "narrow_style": "auto", "density": "compact"}), encoding="utf-8")
+            res_75_cmp = subprocess.run(
+                [str(STATUSLINE_SH)],
+                input=payload,
+                env={**base_env, "FAIZ_TRANSCRIPT_PATH": str(t_live), "FAIZ_TERM_WIDTH": "75"},
+                capture_output=True,
+                check=True,
+            )
+            out_75_cmp = res_75_cmp.stdout.decode("utf-8", errors="replace")
+            plain_75_cmp = re.sub(r"\x1b\[[0-9;]*m", "", out_75_cmp).strip()
+            self.assertNotIn("╌", plain_75_cmp)
+            self.assertIn("Gem 94/22%", plain_75_cmp)
+            self.assertIn("\x1b[48;2;", out_75_cmp)
+            self.assertNotIn("[ ", plain_75_cmp)
 
 
 if __name__ == "__main__":

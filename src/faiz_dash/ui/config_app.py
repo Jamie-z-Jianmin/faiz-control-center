@@ -66,6 +66,7 @@ I18N: dict[str, dict[str, Any]] = {
         "dock_ratio_label": "Rex Dock Height:",
         "lang_label": "Language:",
         "style_label": "Capsule Style:",
+        "narrow_style_label": "Narrow / 4x2 Style:",
         "indicator_label": "Indicator:",
         "density_label": "Density:",
         "secondary_label": "Row 2 Col 2:",
@@ -95,8 +96,9 @@ I18N: dict[str, dict[str, Any]] = {
             "speed": "Live Token Rate (t/s)",
             "quota": "Model Quotas & Gate",
             "sessions": "Session Burn / Reset / Sessions",
-            "colab": "Colab & GCE Runtime",
-            "mailbox": "Mailbox Task Queue",
+            "colab": "Colab Runtime",
+            "gce": "GCE Spot / VM",
+            "mailbox": "Mailbox Task Queue (Opt-in)",
             "freshness": "Sync Freshness Tag",
         },
         "colors": {
@@ -114,7 +116,8 @@ I18N: dict[str, dict[str, Any]] = {
             "claude": "Claude Quota Color",
             "gcp": "GCP 60s Rate Color",
             "sessions": "Session / Burn Color",
-            "colab": "Colab / GCE Color",
+            "colab": "Colab Pill Color",
+            "gce": "GCE VM Color",
             "mailbox": "Queue / Mailbox Color",
             "freshness": "Freshness Tag Color",
         },
@@ -133,6 +136,7 @@ I18N: dict[str, dict[str, Any]] = {
         "dock_ratio_label": "Rex 底部 Dock 高度:",
         "lang_label": "界面与胶囊语言:",
         "style_label": "胶囊视觉风格:",
+        "narrow_style_label": "窄屏/分屏风格:",
         "indicator_label": "进度指示图形:",
         "density_label": "排列密度:",
         "secondary_label": "第2行第2栏:",
@@ -162,8 +166,9 @@ I18N: dict[str, dict[str, Any]] = {
             "speed": "实时生成速率 / Token Rate",
             "quota": "模型配额与门禁 / Quota & Gate",
             "sessions": "本话消耗 / 重置 / 会话",
-            "colab": "Colab 与 GCE / Cloud",
-            "mailbox": "任务队列 / Mailbox Queue",
+            "colab": "Colab 算力实例",
+            "gce": "GCE 虚机 / Spot",
+            "mailbox": "任务队列 (按需开启)",
             "freshness": "同步状态尾标 / Freshness",
         },
         "colors": {
@@ -181,7 +186,8 @@ I18N: dict[str, dict[str, Any]] = {
             "claude": "Claude 配额底色",
             "gcp": "GCP 速率底色",
             "sessions": "消耗 / 会话底色",
-            "colab": "Colab / GCE 底色",
+            "colab": "Colab 胶囊底色",
+            "gce": "GCE 虚机底色",
             "mailbox": "任务队列底色",
             "freshness": "同步尾标底色",
         },
@@ -360,6 +366,7 @@ class StatuslineConfigApp(App[None]):
                     yield Select(
                         [
                             ("Capsule Frosted (Default)", "capsule"),
+                            ("Outline Box ([ ... ])", "outline"),
                             ("Ghost Transparent (agy-capsule)", "ghost"),
                             ("Powerline Solid (Bold)", "powerline"),
                             ("Pill Accent (Left Bar)", "pill"),
@@ -367,6 +374,18 @@ class StatuslineConfigApp(App[None]):
                         ],
                         value=self.cfg.get("style", "capsule"),
                         id="opt-style",
+                        allow_blank=False,
+                    )
+                with Horizontal(classes="color-row"):
+                    yield Label(t["narrow_style_label"], id="lbl-narrowstyle", classes="color-label")
+                    yield Select(
+                        [
+                            ("Auto (2x4 Capsule / 4x2 Outline)", "auto"),
+                            ("Outline Box ([ ... ])", "outline"),
+                            ("Capsule Frosted (+ Spacer)", "capsule"),
+                        ],
+                        value=self.cfg.get("narrow_style", "auto"),
+                        id="opt-narrowstyle",
                         allow_blank=False,
                     )
                 with Horizontal(classes="color-row"):
@@ -510,6 +529,7 @@ class StatuslineConfigApp(App[None]):
         self.query_one("#lbl-dockratio", Label).update(t["dock_ratio_label"])
         self.query_one("#lbl-lang", Label).update(t["lang_label"])
         self.query_one("#lbl-style", Label).update(t["style_label"])
+        self.query_one("#lbl-narrowstyle", Label).update(t["narrow_style_label"])
         self.query_one("#lbl-indicator", Label).update(t["indicator_label"])
         self.query_one("#lbl-density", Label).update(t["density_label"])
         self.query_one("#lbl-secondary", Label).update(t["secondary_label"])
@@ -550,6 +570,7 @@ class StatuslineConfigApp(App[None]):
         }
         lang = str(self.query_one("#opt-lang", Select).value)
         style = str(self.query_one("#opt-style", Select).value)
+        narrow_style = str(self.query_one("#opt-narrowstyle", Select).value)
         indicator = str(self.query_one("#opt-indicator", Select).value)
         density = str(self.query_one("#opt-density", Select).value)
         secondary_metric = str(self.query_one("#opt-secondary", Select).value)
@@ -568,6 +589,7 @@ class StatuslineConfigApp(App[None]):
             "version": 1,
             "language": lang,
             "style": style,
+            "narrow_style": narrow_style,
             "indicator": indicator,
             "density": density,
             "secondary_metric": secondary_metric,
@@ -630,6 +652,7 @@ class StatuslineConfigApp(App[None]):
                     {
                         "colab_state": "ONLINE",
                         "idle_remaining_seconds": 2700,
+                        "gce_running_count": 0,
                         "mailbox_tasks_count": 0,
                         "mailbox_failed_count": 0,
                     }
@@ -683,6 +706,7 @@ class StatuslineConfigApp(App[None]):
                         "colab_state": "DEGRADED",
                         "cloud_ok": False,
                         "cloud_error_kind": "rate_limit",
+                        "gce_running_count": 0,
                         "mailbox_tasks_count": 2,
                         "mailbox_failed_count": 1,
                     }
@@ -909,7 +933,9 @@ class StatuslineConfigApp(App[None]):
         elif event.button.id == "btn-reset":
             self.cfg = json.loads(json.dumps(DEFAULT_STATUSLINE_CONFIG))
             for key in MODULE_KEYS:
-                self.query_one(f"#mod-{key}", Checkbox).value = True
+                self.query_one(f"#mod-{key}", Checkbox).value = bool(
+                    DEFAULT_STATUSLINE_CONFIG["modules"].get(key, True)
+                )
             self.query_one("#opt-autowrap", Checkbox).value = True
             self.query_one("#opt-topgap", Checkbox).value = bool(DEFAULT_STATUSLINE_CONFIG["top_gap"])
             self.query_one("#opt-linegap", Checkbox).value = bool(DEFAULT_STATUSLINE_CONFIG["line_gap"])
@@ -919,6 +945,7 @@ class StatuslineConfigApp(App[None]):
             self.query_one("#opt-dockratio", Select).value = DEFAULT_DOCK_RATIO
             self.query_one("#opt-lang", Select).value = DEFAULT_STATUSLINE_CONFIG["language"]
             self.query_one("#opt-style", Select).value = DEFAULT_STATUSLINE_CONFIG["style"]
+            self.query_one("#opt-narrowstyle", Select).value = DEFAULT_STATUSLINE_CONFIG["narrow_style"]
             self.query_one("#opt-indicator", Select).value = DEFAULT_STATUSLINE_CONFIG["indicator"]
             self.query_one("#opt-density", Select).value = DEFAULT_STATUSLINE_CONFIG["density"]
             self.query_one("#opt-secondary", Select).value = DEFAULT_STATUSLINE_CONFIG["secondary_metric"]

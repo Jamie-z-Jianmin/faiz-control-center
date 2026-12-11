@@ -28,6 +28,7 @@ from .statusline_config import (
     VALID_INDICATORS,
     VALID_LANGUAGES,
     VALID_QUOTA_PRECISIONS,
+    VALID_NARROW_STYLES,
     VALID_ROW_COLOR_TOKENS,
     VALID_SECONDARY_METRICS,
     VALID_STYLES,
@@ -107,6 +108,7 @@ def _run_config_cmd(args: argparse.Namespace) -> int:
             args.show,
             args.lang is not None,
             args.style is not None,
+            args.narrow_style is not None,
             args.indicator is not None,
             args.density is not None,
             args.secondary is not None,
@@ -145,6 +147,8 @@ def _run_config_cmd(args: argparse.Namespace) -> int:
         cfg["language"] = args.lang
     if args.style is not None:
         cfg["style"] = args.style
+    if args.narrow_style is not None:
+        cfg["narrow_style"] = args.narrow_style
     if args.indicator is not None:
         cfg["indicator"] = args.indicator
     if args.density is not None:
@@ -252,7 +256,12 @@ def build_parser() -> argparse.ArgumentParser:
     cfg_p.add_argument("--show", action="store_true", help="Print current statusline_config.json")
     cfg_p.add_argument("--reset", action="store_true", help="Reset statusline_config.json to defaults")
     cfg_p.add_argument("--lang", choices=VALID_LANGUAGES, help="Set capsule language (en|zh)")
-    cfg_p.add_argument("--style", choices=VALID_STYLES, help="Set capsule visual style (ghost|capsule|powerline|pill|minimal)")
+    cfg_p.add_argument("--style", choices=VALID_STYLES, help="Set capsule visual style (capsule|outline|ghost|powerline|pill|minimal)")
+    cfg_p.add_argument(
+        "--narrow-style",
+        choices=VALID_NARROW_STYLES,
+        help="Override narrow/split 4x2 style (auto=2x4 capsule & 4x2 outline | outline | capsule)",
+    )
     cfg_p.add_argument("--indicator", choices=VALID_INDICATORS, help="Set quota/context indicator (ring|bar)")
     cfg_p.add_argument("--density", choices=VALID_DENSITIES, help="Capsule density (auto=aligned grid <=155c | compact | expanded)")
     cfg_p.add_argument("--secondary", choices=VALID_SECONDARY_METRICS, help="Matrix Col 2 metric (burn | reset | sessions)")

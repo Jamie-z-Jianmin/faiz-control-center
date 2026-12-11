@@ -164,7 +164,8 @@ class TestTuiPilot(unittest.IsolatedAsyncioTestCase):
                 app.query_one("#opt-sideratio").value = 32  # type: ignore[attr-defined]
                 app.query_one("#opt-dockratio").value = 26  # type: ignore[attr-defined]
                 app.query_one("#opt-lang").value = "zh"  # type: ignore[attr-defined]
-                app.query_one("#opt-style").value = "powerline"  # type: ignore[attr-defined]
+                app.query_one("#opt-style").value = "outline"  # type: ignore[attr-defined]
+                app.query_one("#opt-narrowstyle").value = "capsule"  # type: ignore[attr-defined]
                 app.query_one("#opt-indicator").value = "bar"  # type: ignore[attr-defined]
                 app.query_one("#opt-density").value = "expanded"  # type: ignore[attr-defined]
                 app.query_one("#opt-secondary").value = "reset"  # type: ignore[attr-defined]
@@ -183,7 +184,8 @@ class TestTuiPilot(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(saved["max_width"], 90)
                 self.assertEqual(saved["control_center"], {"side_ratio": 32, "dock_ratio": 26})
                 self.assertEqual(saved["language"], "zh")
-                self.assertEqual(saved["style"], "powerline")
+                self.assertEqual(saved["style"], "outline")
+                self.assertEqual(saved["narrow_style"], "capsule")
                 self.assertEqual(saved["indicator"], "bar")
                 self.assertEqual(saved["density"], "expanded")
                 self.assertEqual(saved["secondary_metric"], "reset")

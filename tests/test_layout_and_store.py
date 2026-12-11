@@ -265,6 +265,7 @@ class TestLayoutAndStore(unittest.IsolatedAsyncioTestCase):
             cfg = load_statusline_config(cfg_path)
             self.assertEqual(cfg["language"], "en")
             self.assertEqual(cfg["style"], "capsule")
+            self.assertEqual(cfg["narrow_style"], "auto")
             self.assertEqual(cfg["indicator"], "ring")
             self.assertEqual(cfg["density"], "auto")
             self.assertEqual(cfg["secondary_metric"], "burn")
@@ -272,17 +273,20 @@ class TestLayoutAndStore(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(cfg["color_mode"], "row")
             self.assertEqual(cfg["row_colors"], ["blue", "blue", "blue", "blue"])
             self.assertEqual(cfg["capsule_colors"]["gemini"], "auto")
+            self.assertEqual(cfg["capsule_colors"]["gce"], "auto")
             self.assertEqual(cfg["capsule_colors"]["mailbox"], "auto")
             self.assertTrue(cfg["top_gap"])
             self.assertTrue(cfg["line_gap"])
             self.assertTrue(cfg["auto_wrap"])
             self.assertTrue(cfg["modules"]["cache"])
             self.assertTrue(cfg["modules"]["speed"])
-            self.assertTrue(cfg["modules"]["mailbox"])
+            self.assertTrue(cfg["modules"]["gce"])
+            self.assertFalse(cfg["modules"]["mailbox"])
             self.assertEqual(cfg["control_center"], {"side_ratio": 28, "dock_ratio": 22})
 
             cfg["language"] = "zh"
             cfg["style"] = "pill"
+            cfg["narrow_style"] = "capsule"
             cfg["indicator"] = "bar"
             cfg["density"] = "compact"
             cfg["secondary_metric"] = "reset"
@@ -335,6 +339,10 @@ class TestLayoutAndStore(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(flag_path.exists())
             self.assertEqual(reloaded["language"], "zh")
             self.assertEqual(reloaded["style"], "pill")
+            self.assertEqual(reloaded["narrow_style"], "capsule")
+            outline_cfg = save_statusline_config({"style": "outline", "narrow_style": "invalid"}, cfg_path)
+            self.assertEqual(outline_cfg["style"], "outline")
+            self.assertEqual(outline_cfg["narrow_style"], "auto")
             self.assertEqual(reloaded["indicator"], "bar")
             self.assertEqual(reloaded["density"], "compact")
             self.assertEqual(reloaded["secondary_metric"], "reset")
