@@ -4,7 +4,7 @@
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776ab.svg)](pyproject.toml)
 [![Textual TUI](https://img.shields.io/badge/Textual-8.0%2B-green.svg)](https://textual.textualize.io/)
 
-**Ultra-fast (`<80ms`) TrueColor `statusLine`, exact 2-decimal `/usage` quota sync, zero-clutter in-session diagnostic bubbles (`/faiz-dash`), and an on-demand Textual TUI Control Center built for [Antigravity CLI](https://antigravity.google) (`agy`).**
+**Ultra-fast (`<80ms`) Geometry-First TrueColor `statusLine`, exact 2-decimal `/usage` quota sync, and zero-clutter CLI diagnostics (`/faiz-dash` inspect & doctor) built for [Antigravity CLI](https://antigravity.google) (`agy`).**
 
 English | [简体中文](README.zh-CN.md)
 
@@ -14,23 +14,23 @@ English | [简体中文](README.zh-CN.md)
 
 ## Highlights
 
-- **Zero-Latency Native `stdin` Quota Fast-Path + PTY `/usage` Fallback (`GEMINI MODELS` + `CLAUDE AND GPT MODELS`)**: Directly consumes native `agy` `stdin.quota` (`gemini-5h`, `gemini-weekly`, `3p-5h`, `3p-weekly`, `reset_in_seconds`) with zero PTY overhead when present (extending PTY background cooldown to `600s` for global burn/account metadata), and seamlessly falls back to the `flock`-guarded isolated PTY `/usage` probe (`20s` active / `180s` idle) when absent. Includes `stdin.terminal_width` priority over stale `$COLUMNS`, `reset_at_epoch + 60s` expiry auto-reset, and `weekly == 0` coupling so exhausted pools never misreport `100%` 5h capacity.
-- **Sub-80ms Pure Bash + `jq` StatusLine**: Never blocks prompt rendering. Features a unified **deep slate-blue** palette with 6 visual styles (including full-width **`outline`** `[ ... ]` and frosted **`capsule`**) plus an independent **`narrow_style`** (`auto` | `outline` | `capsule`) override. Renders Col-4 stacked `Gemini + Claude` **`2×4` full-width water-fill** across wide/ultrawide (`>=155` cols, uncapped) and medium splits (`86–154` cols, with gentle 4-level compaction preserving bars and full labels cleanly across `120–132c`), and pairs split/mobile widths (`36–85` cols, keeping `80c` half-screen in rich `4×2` outline and locking `36c` fixed dual-column width below `46` cols) cleanly as `[Context, Gemini/GCP]` / `[Speed, Claude/GCP Burn]` over `[Cache, Colab]` / `[Session, GCE]`, with `Apple_Terminal` 16-color fallback and zero-noise cloud hiding.
+- **Zero-Latency Native `stdin` & `agy usage --json` Quota Fast-Path + PTY `/usage` Fallback (`GEMINI MODELS` + `CLAUDE AND GPT MODELS`)**: Directly consumes native `agy` `stdin.quota` (`gemini-5h`, `gemini-weekly`, `3p-5h`, `3p-weekly`, `reset_in_seconds`) with zero PTY overhead when present, backed by native `agy usage --json` (handling 100%-full buckets with omitted `reset_time`) and an `flock`-guarded isolated PTY `/usage` fallback (`20s` active / `180s` idle). Includes `stdin.terminal_width` priority over stale `$COLUMNS`, `reset_at_epoch + 60s` expiry auto-reset, and `weekly == 0` coupling so exhausted pools never misreport `100%` 5h capacity.
+- **Sub-80ms Geometry-First Continuous Responsive Grid (`bash` + `jq`)**: Never blocks prompt rendering. Features a unified **deep slate-blue** palette with 6 visual styles (`outline`, `capsule`, `ghost`, `powerline`, `pill`, `minimal`) plus an independent **`narrow_style`** (`auto` | `outline` | `capsule`) override. Continuously adapts **1–9 capsules across `30–300+` cols** without dead-zone width locks: renders full-width `2×4` / `2×3` grids with full titles (`Context`, `Speed`, and GCP `Burn` synced bottom-right with `<N>p` & short project name) when horizontal budget permits (`cols * 20`), folds cleanly into aligned `3×2` / `4×2` / `2×2` narrow matrices (omitting the lopsided `1+2` divider on 3-row grids), and upgrades each cell individually via `fit_cell_to_budget` (`Speed` → `Spd`/`Sp`, `Cache` → `Cch`) to use every available column.
 - **Prompt Cache Hit & Live Token Speed (`t/s`)**: Reads only the trailing tail of the active session `transcript.jsonl` (with `stdin.context_window.current_usage` fallback before transcript flush) to surface Cache Hit %, 3m/4m TTL cooldown alerts, and real-time output generation speed (`t/s`).
 - **Zero-Clutter On-Demand Inspection & Quota Pace Forecast**:
   - **In-chat Diagnostic Bubble (`/faiz-dash` / `faiz-dash inspect`)**: Outputs a clean Markdown summary of all quota buckets, reset countdowns, **burn Pace & Run-Out Forecast** (`Pace / Forecast` vs elapsed 5h/weekly window timeline), 24h per-model token burn, **OpenCode 3P pool & Google Flow L2 quota telemetry**, cloud/drive backoff & `colab_source` / `colab_gpu` / `drive_backend` telemetry, mailbox items, and read-only APM telemetry without occupying terminal width.
   - **Environment Health Check (`faiz-dash doctor`)**: Verifies Python runtime/packages, `bash`/`jq`, terminal TrueColor, Nerd Font capsule glyphs (` ● `), `statusline.sh` permissions, `agy settings.json` wiring, and snapshot cache ages (supports `--markdown` privacy-masked output & `--json`).
-  - **On-Demand Rex Sidebar (`faiz-dash side`)**: Toggles a 28% vertical Textual sidebar in Rex (`--focus=false`) on demand (`q` or `faiz-dash side` to dismiss), with compact `Pace:` indicators inside `QuotaPanel`. Defaults to no permanent dock (`faiz-dash off`).
-- **Bilingual Settings Studio (`faiz-dash config`)**: Interactive `en`/`zh` Textual config editor supporting **9 modules** (`gce` enabled by default, `mailbox` opt-in), **6 visual styles** (`capsule`, `outline`, `ghost`, `powerline`, `pill`, `minimal`), **`narrow_style`** (`auto`, `outline`, `capsule`), 5 themes (`google`, `nord`, `tokyo_night`, `catppuccin`, `custom`), **per-capsule color overrides (`capsule_colors`)** (`blue`, `green`, `yellow`, `red`, `slate`, `muted`, `auto`, supporting `gce`, `claude`, and `gcp` independently), row uniform palettes, `ring`/`bar` indicators, quota precision (`exact` 2dp / `1dp` / `int`), Rex split ratios, and live preview with **isolated scenario (`p`: Live / Normal / Limits / GCP / New) & width (`w`: Auto / 58c / 91c / 168c / 40c) cycling**.
-- **Dual-Plane Cloud, Standalone GCE Pill, Isolated GCP 60s Rate & Worker Swarm Extension**: Decouples the `google-colab-cli` (`colab --auth=adc`) Control Plane (active sessions, GPU hardware, `CU:` compute-unit balance badge) and the standalone **GCE Spot / VM** capsule (`○ GCE Idle` / `▲ GCE 1·Spot(2h00m)` via Compute Engine REST API) from the Drive Data Plane, backed by an auto-selected `gdrive` CLI + `rclone` Drive gateway (`FAIZ_DRIVE_BACKEND=auto|gdrive|rclone`), **mode-isolated GCP ADC telemetry** (`AGY_ADC_AUTH=1` skips Subscription PTY probes and replaces Gemini/Claude quotas in StatusLine Col 4 with multi-process 60s `GCP <TPM>·<RPM>r · <N>p` / `GCP !ADC` over channel-attributed 1h/24h GCP burn `<proj_short|GCPΣ> <1h>/<24h>`), persistent exponential rate-limit backoff, and opt-in async mailbox job verification (`modules.mailbox: true`).
+  - **Legacy Textual TUI Archived**: Standalone Textual TUI panes (`side`/`dock`) were archived to [`archive/tui_v1/`](archive/tui_v1) (`git tag: pre-tui-archive-20261211`) in favor of zero-overhead CLI `inspect` / `doctor` / `config` commands.
+- **Bilingual CLI Configurator (`faiz-dash config`)**: Scriptable `en`/`zh` config tool supporting **9 modules** (including `colab`/`gce`/`mailbox` zero-poll skipping when disabled), **6 visual styles** (`capsule`, `outline`, `ghost`, `powerline`, `pill`, `minimal`), **`narrow_style`** (`auto`, `outline`, `capsule`), 5 themes (`google`, `nord`, `tokyo_night`, `catppuccin`, `custom`), **per-capsule color overrides (`capsule_colors`)**, row uniform palettes, `ring`/`bar` indicators, and quota precision (`exact` 2dp / `1dp` / `int`).
+- **Dual-Plane Cloud, Standalone GCE Pill & Isolated GCP 60s Rate**: Decouples the `google-colab-cli` (`colab --auth=adc`) Control Plane (active sessions, GPU hardware, `CU:` compute-unit balance badge) and standalone **GCE Spot / VM** capsule (`○ GCE Idle` / `▲ GCE 1·Spot(2h00m)` via Compute Engine REST API) from the `gdrive` CLI / `rclone` Drive Data Plane, with **mode-isolated GCP ADC telemetry** (`AGY_ADC_AUTH=1` skips Subscription PTY probes and shows `GCP <TPM>·<RPM>r · <N>p` / `GCP !ADC`, `<proj_short|GCPΣ> <1h>/<24h>`, and `Burn` bottom-right). Skips background cloud polling completely when `colab`, `gce`, and `mailbox` are all disabled.
 
 ---
 
-## TUI Control Center & Settings Studio
+## In-Session CLI Diagnostics (`inspect` & `doctor`)
 
-![Control Center Dock and Rex Sidebar](docs/assets/control-center-dock-side.png)
+![Faiz Control Center CLI Diagnostics](docs/assets/inspect-doctor-cli.png)
 
-![Faiz Config Studio](docs/assets/config-studio.png)
+*(Legacy Textual TUI Dock/Sidebar source is preserved in [`archive/tui_v1/`](archive/tui_v1) under tag `pre-tui-archive-20261211`.)*
 
 ---
 
@@ -49,8 +49,8 @@ flowchart LR
     Colab --> Store
     Cloud --> Store
     Store --> Cache
-    Cache --> Inspect["faiz-dash inspect (/faiz-dash skill)"]
-    Cache --> TUI["FaizControlCenterApp (faiz-dash side / --dock)"]
+    Cache --> Inspect["faiz-dash inspect / doctor (/faiz-dash skill)"]
+    Archive["archive/tui_v1/ (Legacy TUI, tag pre-tui-archive-20261211)"]
 ```
 
 ---
@@ -60,7 +60,7 @@ flowchart LR
 ### Prerequisites
 - **macOS or Linux** with Python **3.12+**, `bash`, and `jq`
 - **Antigravity CLI** (`agy` on `PATH`)
-- Optional: **Rex Terminal** (`rex` on `PATH`) for `faiz-dash side` / `dock` split panes; **`colab` CLI (`google-colab-cli`), `gdrive` CLI, `rclone`, or `gcloud`** only if using Colab/GCE/Drive cloud monitoring
+- Optional: **`colab` CLI (`google-colab-cli`), `gdrive` CLI, `rclone`, or `gcloud`** only if using Colab/GCE/Drive cloud monitoring
 
 ### Install
 
@@ -104,34 +104,21 @@ Ensure `~/.local/bin` is in your `PATH`. `--wire-settings` safely backs up and m
 faiz-dash doctor          # Check Python, bash/jq, TrueColor, Nerd Fonts, settings.json & caches
 faiz-dash inspect         # Non-interactive Markdown report (with Pace / Forecast) from cache
 faiz-dash inspect --live  # Run fresh probes and print Markdown report
-faiz-dash config          # Open interactive settings TUI with scenario (p) & width (w) live preview
+faiz-dash config --show   # View or update ~/.agents/statusline_config.json via CLI flags
 ```
 
 ---
 
-## CLI & Hotkey Reference
+## CLI Reference
 
 | Command | Description |
 | :--- | :--- |
 | `faiz-dash inspect [--live] [--json]` | Print sanitized Markdown (or JSON) snapshot of quotas, **Pace / Forecast**, burn, cloud/backoff, mailbox, and telemetry |
 | `faiz-dash doctor [--markdown] [--json]` | Run 9-point environment & installation health check (TrueColor, Nerd Font glyphs, `settings.json`, caches) |
-| `faiz-dash side` | Toggle on-demand right-split Textual sidebar inside Rex (`--focus=false`), or print native Terminal hint |
-| `faiz-dash dock` | Toggle on-demand bottom 3-column Dock inside Rex |
-| `faiz-dash config` | Launch interactive settings TUI (`p` cycle preview scenario, `w` cycle preview width; also supports CLI flags: `--style outline\|capsule\|...`, `--narrow-style auto\|outline\|capsule`, `--indicator`, `--density`, `--secondary`, `--theme`, `--lang`, `--quota-precision`, `--row-colors`, `--capsule-color <id>=<color>`, `--enable/--disable gce\|mailbox\|...`, `--side-ratio`, `--auto-dock on\|off`, `--show`, `--reset`) |
-| `faiz-dash off` / `on` / `status` | Disable/enable startup auto-dock (`~/.agents/cache/dash_disabled`) and inspect cache ages |
+| `faiz-dash config` | Configure settings via CLI flags (`--style outline\|capsule\|...`, `--narrow-style auto\|outline\|capsule`, `--indicator`, `--density`, `--secondary`, `--theme`, `--lang`, `--quota-precision`, `--row-colors`, `--capsule-color <id>=<color>`, `--enable/--disable gce\|mailbox\|...`, `--show`, `--reset`) |
+| `faiz-dash status` | Inspect snapshot cache ages and auto-launch flag status |
 | `faiz-dash --once-json [--quota-only] [--no-pty]` | Run one-shot probe collection and emit combined JSON |
-| `faiz-dash --preset 1 \| 2` | Open full-terminal TUI directly in horizontal Dock (`1`) or vertical Sidebar (`2`) |
-
-### In-TUI Keybindings (`faiz-dash` / `faiz-dash side`)
-
-- `Tab` / `Shift+Tab`: Focus next / previous panel
-- `1` / `2`: Switch Horizontal Dock (`1`) / Vertical Sidebar (`2`)
-- `m`: Zoom / unzoom focused panel
-- `[` / `]`: Adjust panel width/height weight (`-0.1fr` / `+0.1fr`)
-- `v` / `0` / `!` `@` `#`: Toggle panel visibility or restore all
-- `s`: Swap focused panel position
-- `u` / `r`: Force-refresh Usage (`/usage`) or Cloud/Mailbox probes
-- `q`: Quit pane
+| `faiz-dash side \| dock` | Print archive guidance (`archive/tui_v1`) and close any lingering Rex split blocks |
 
 ---
 
@@ -186,7 +173,7 @@ If your workflow runs on GCP Vertex AI (`AGY_ADC_AUTH=1`) or remote workers on G
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
 
-GitHub Actions CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) verifies shell syntax, `styles.tcss` wheel packaging, and all 81 unit/integration/Textual Pilot tests across Ubuntu & macOS.
+GitHub Actions CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) verifies CLI packaging, shell syntax, and all 77 unit, integration, and continuous multi-width Property Sweep tests across Ubuntu & macOS.
 
 ## License
 

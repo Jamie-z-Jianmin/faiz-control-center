@@ -258,7 +258,7 @@
     <header class="topbar">
       <div class="brand">
         <span>Faiz Control Center</span>
-        <span class="brand-pill">faiz-dash v0.4.3</span>
+        <span class="brand-pill">faiz-dash v0.5.0</span>
       </div>
       <nav class="nav-links">
         <a href="#features">Features</a>
@@ -276,12 +276,12 @@
         <span class="badge">Python: <strong>3.12+</strong></span>
         <span class="badge">License: <strong>MIT</strong></span>
       </div>
-      <h1>TrueColor StatusLine &amp; Quota Control Center for Antigravity CLI</h1>
+      <h1>Geometry-First StatusLine &amp; Quota Control Center for Antigravity CLI</h1>
       <p class="tagline">
-        Sub-80ms capsule statusLine with 2-bucket <code>Gemini + Claude</code> parity, activity-aware 20s/180s PTY sync matching <code>/usage</code> to two decimal places, zero-clutter <code>/faiz-dash</code> diagnostic bubbles, and an on-demand Textual TUI.
+        Sub-80ms continuous responsive <code>statusLine</code> across <code>30–300+</code> cols, native <code>stdin.quota</code> &amp; <code>agy usage --json</code> sync, isolated GCP 2&times;3/3&times;2 telemetry, and zero-clutter <code>/faiz-dash</code> CLI diagnostics.
       </p>
       <p class="tagline-zh">
-        专为 Antigravity CLI (<code>agy</code>) 打造的极速 (&lt;80ms) TrueColor 状态栏：<code>Gemini + Claude</code> 双组两位小数配额对齐、活跃对话 20s / 空闲 180s 感知刷新、无占屏气泡诊断与按需 Rex 侧边栏。
+        专为 Antigravity CLI (<code>agy</code>) 打造的极速 (&lt;80ms) Geometry-First 响应式 TrueColor 状态栏：<code>30–300+</code> 全列宽无缝填充、<code>Gemini + Claude</code> 与 GCP 隔离对齐，以及无占屏 <code>inspect / doctor</code> CLI 诊断。
       </p>
 
       <div class="install-box">
@@ -296,7 +296,7 @@
       </div>
 
       <div class="hero-shot">
-        <img src="./assets/hero-statusline-themes.png" alt="Faiz StatusLine unified outline 2x4 matrix, split 4x2 pair order, frosted capsule overrides, and standalone GCE pill" />
+        <img src="./assets/hero-statusline-themes.png" alt="Faiz StatusLine v0.5.0 Geometry-First wide 2x4, 2-split 2x3 Sub and GCP, 3-split 45c, 4-split 35c 3x2, and Chinese Tokyo Night views" />
       </div>
     </section>
 
@@ -304,34 +304,30 @@
       <h2>Core Architecture</h2>
       <div class="grid-2">
         <div class="card">
-          <h3>&lt;80ms Responsive Matrix StatusLine</h3>
-          <p>Pure Bash + <code>jq</code> renders sub-80ms 2-bucket <code>Gemini + Claude</code> telemetry across 6 styles (including full-width <code>outline</code> and frosted <code>capsule</code> with gentle 4-level compaction across <code>120–155+c</code>): paired <code>4&times;2</code> split-screen layout (<code>[Context, Gemini/GCP]</code> / <code>[Speed, Claude/GCP Burn]</code> over <code>[Cache, Colab]</code> / <code>[Session, GCE]</code>, locking <code>80c</code> half-screen rich telemetry &amp; <code>36c</code> mobile zero-drift), independent <code>narrow_style</code> override, per-capsule <code>capsule_colors</code>, and 16-color fallback.</p>
+          <h3>&lt;80ms Geometry-First Continuous Grid</h3>
+          <p>Pure Bash + <code>jq</code> adapts <code>1–9</code> capsules across <code>30–300+</code> cols without dead-zone width locks: renders full-width <code>2&times;4</code> / <code>2&times;3</code> matrices when budget allows (with <code>Burn</code> synced bottom-right in GCP <code>2&times;3</code>), unified 3-row <code>3&times;2</code> without lopsided dividers, and per-cell <code>fit_cell_to_budget</code> label upgrades across 6 styles + <code>narrow_style</code>.</p>
         </div>
         <div class="card">
-          <h3>Native Stdin Quota + PTY &amp; 3P Inspect Telemetry</h3>
-          <p>Reads live <code>stdin.quota</code> directly with zero PTY overhead (extending PTY cooldown to <code>600s</code>), backed by the <code>flock</code>-guarded PTY <code>/usage</code> probe when needed. Pairs exact 2dp parity with <code>faiz-dash inspect</code> <code>Pace / Forecast</code> burn analysis, plus OpenCode 3P pool &amp; Google Flow L2 quota telemetry.</p>
+          <h3>Native Stdin &amp; <code>agy usage --json</code> Fast-Path</h3>
+          <p>Reads live <code>stdin.quota</code> directly with zero PTY overhead, backed by native <code>agy usage --json</code> (supporting full buckets without <code>reset_time</code>) and the <code>flock</code>-guarded PTY <code>/usage</code> fallback. Pairs exact 2dp parity with <code>faiz-dash inspect</code> <code>Pace / Forecast</code> burn analysis and OpenCode 3P / Flow L2 telemetry.</p>
         </div>
         <div class="card">
-          <h3>Zero-Clutter Doctor &amp; 9-Module Live Studio</h3>
-          <p>Run <code>faiz-dash doctor</code> for 9-point setup checks, <code>faiz-dash side</code> for a 28% Rex sidebar, or <code>faiz-dash config</code> featuring <code>9</code> toggleable modules (standalone <code>gce</code> on by default, opt-in <code>mailbox</code>), <code>outline</code> / <code>narrow_style</code> controls, and isolated scenario (<code>p</code>) &amp; width (<code>w</code>) preview cycling.</p>
+          <h3>Zero-Clutter CLI Diagnostics &amp; 9-Module Config</h3>
+          <p>Run <code>faiz-dash inspect</code> for in-chat Markdown diagnostics, <code>faiz-dash doctor</code> for 9-point checks, or <code>faiz-dash config</code> CLI flags across <code>9</code> modules (auto-skipping cloud probes when disabled), per-capsule <code>capsule_colors</code>, and exact quota precision. Legacy Textual TUI archived to <code>archive/tui_v1/</code>.</p>
         </div>
         <div class="card">
-          <h3>Dual-Plane Cloud, Standalone GCE &amp; Worker Swarm</h3>
-          <p>Works out of the box with zero cloud config. Decouples the <code>google-colab-cli</code> control plane (active sessions, GPU hardware, <code>CU:</code> balance) and standalone <strong>GCE Spot / VM pill</strong> (<code>GCE 1&middot;Spot(2h00m)</code>) from the <code>gdrive</code> CLI / <code>rclone</code> Drive data plane (<code>FAIZ_DRIVE_BACKEND=auto|gdrive|rclone</code>), adding isolated <code>AGY_ADC_AUTH=1</code> GCP rate/burn monitoring and opt-in mailbox queue checks.</p>
+          <h3>Dual-Plane Cloud, Standalone GCE &amp; GCP 60s Rate</h3>
+          <p>Works out of the box with zero cloud config. Decouples the <code>google-colab-cli</code> control plane and standalone <strong>GCE Spot / VM pill</strong> (<code>GCE 1&middot;Spot(2h00m)</code>) from the <code>gdrive</code> CLI / <code>rclone</code> Drive data plane, adding isolated <code>AGY_ADC_AUTH=1</code> GCP <code>2&times;3</code> rate/project burn and opt-in mailbox checks.</p>
         </div>
       </div>
     </section>
 
     <section id="screenshots">
-      <h2>TUI Control Center &amp; Bilingual Settings Studio</h2>
+      <h2>In-Session CLI Diagnostics (<code>inspect</code> &amp; <code>doctor</code>)</h2>
       <div class="gallery">
         <div class="shot-card">
-          <div class="shot-cap">Bottom Dock (Preset 1) &amp; On-Demand Rex Sidebar (faiz-dash side)</div>
-          <img src="./assets/control-center-dock-side.png" alt="Faiz Control Center bottom dock and Rex right sidebar" />
-        </div>
-        <div class="shot-card">
-          <div class="shot-cap">Interactive Bilingual Settings Studio with Per-Capsule Color Overrides (<code>faiz-dash config</code>)</div>
-          <img src="./assets/config-studio.png" alt="Faiz StatusLine and Control Center settings TUI with per-capsule color overrides" />
+          <div class="shot-cap">Sanitized Quota Pace / Forecast Bubble (<code>faiz-dash inspect</code>) &amp; 9-Point Healthcheck (<code>faiz-dash doctor --markdown</code>)</div>
+          <img src="./assets/inspect-doctor-cli.png" alt="Faiz Control Center CLI inspect Pace Forecast and 9-point doctor diagnostics" />
         </div>
       </div>
     </section>
@@ -345,10 +341,8 @@
         <tbody>
           <tr><td><code>faiz-dash inspect [--live] [--json]</code></td><td>Print non-interactive diagnostic summary of quotas, <strong>Pace / Forecast</strong>, 24h burn, cloud backoff, mailbox, and telemetry</td></tr>
           <tr><td><code>faiz-dash doctor [--markdown] [--json]</code></td><td>Run 9-point runtime, TrueColor, Nerd Font glyph, <code>settings.json</code> wiring, and snapshot cache check</td></tr>
-          <tr><td><code>faiz-dash side</code></td><td>Toggle 28% right Textual sidebar inside Rex (<code>--focus=false</code>), with native Terminal fallback hint</td></tr>
-          <tr><td><code>faiz-dash dock</code></td><td>Toggle bottom 3-column Dock inside Rex</td></tr>
-          <tr><td><code>faiz-dash config</code></td><td>Open interactive <code>en/zh</code> settings UI (<code>p</code> scenario, <code>w</code> width preview; plus <code>--style outline|capsule|...</code>, <code>--narrow-style auto|outline|capsule</code>, <code>--enable/--disable gce|mailbox|...</code>, <code>--capsule-color &lt;id&gt;=&lt;color&gt;</code>, <code>--quota-precision</code>)</td></tr>
-          <tr><td><code>faiz-dash off / on / status</code></td><td>Manage startup auto-dock flag and inspect snapshot cache ages</td></tr>
+          <tr><td><code>faiz-dash config</code></td><td>Configure via CLI flags (<code>--style outline|capsule|...</code>, <code>--narrow-style auto|outline|capsule</code>, <code>--enable/--disable gce|mailbox|...</code>, <code>--capsule-color &lt;id&gt;=&lt;color&gt;</code>, <code>--quota-precision</code>, <code>--show</code>, <code>--reset</code>)</td></tr>
+          <tr><td><code>faiz-dash status / side / dock</code></td><td>Inspect snapshot cache ages; legacy TUI panes redirect to <code>archive/tui_v1</code> archive guidance</td></tr>
         </tbody>
       </table>
     </section>

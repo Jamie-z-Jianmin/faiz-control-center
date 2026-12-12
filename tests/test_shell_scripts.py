@@ -2992,7 +2992,7 @@ esac
             spot_widths = [34, 45, 60, 78, 96, 140]
             cases = [
                 ("6-sub-en-live", {"style": "outline", "modules": {"colab": False, "gce": False, "mailbox": False}}, {}, t_live, dense_widths, True, True),
-                ("6-gcp-en-live", {"style": "outline", "modules": {"colab": False, "gce": False, "mailbox": False}, "cloud": {"gcp_project": "faiz-gpu-engine"}}, {"AGY_ADC_AUTH": "1"}, t_live, dense_widths, True, True),
+                ("6-gcp-en-live", {"style": "outline", "modules": {"colab": False, "gce": False, "mailbox": False}, "cloud": {"gcp_project": "demo-gcp-proj"}}, {"AGY_ADC_AUTH": "1"}, t_live, dense_widths, True, True),
                 ("8-sub-en-cold", {"style": "outline"}, {}, t_cold, spot_widths, True, False),
                 ("4-sub-en-live", {"style": "outline", "modules": {"cache": False, "speed": False, "colab": False, "gce": False, "mailbox": False}}, {}, t_live, [34, 45, 60], True, False),
                 ("5-sub-en-live", {"style": "outline", "modules": {"speed": False, "colab": False, "gce": False, "mailbox": False}}, {}, t_live, spot_widths, False, False),
