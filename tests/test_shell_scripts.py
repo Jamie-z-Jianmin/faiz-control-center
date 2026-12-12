@@ -2859,6 +2859,61 @@ esac
             self.assertLess(lines_gcp[3].index("GCP "), lines_gcp[3].index("gcp-adk-agent "))
             self.assertLess(lines_gcp[3].index("gcp-adk-agent "), lines_gcp[3].index("Burn "))
 
+            # Extreme 4-split (34 cols): unified 3x2 grid (no lopsided 1+2 divider) keeping labels & units
+            (cache_dir / "usage_snapshot.json").write_text(
+                json.dumps(
+                    {
+                        "sub_5h_pct": 91.7,
+                        "sub_wk_pct": 8.24,
+                        "claude_5h_pct": 100.0,
+                        "claude_wk_pct": 100.0,
+                        "quota_gate": "WARN_SUB",
+                        "pty_fetched_epoch": int(now),
+                        "gcp_count": 1,
+                        "burn": {"by_channel": {"gcp": {"tokens_1h": 2300000, "tokens_24h": 17500000}}},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            payload_34 = json.dumps({"context_window": {"used_percentage": 43, "total_input_tokens": 37400000}}).encode("utf-8")
+            res_sub_34 = subprocess.run(
+                [str(STATUSLINE_SH)],
+                input=payload_34,
+                env={**env, "FAIZ_TERM_WIDTH": "34"},
+                capture_output=True,
+                check=True,
+            )
+            plain_sub_34 = re.sub(r"\x1b\[[0-9;]*m", "", res_sub_34.stdout.decode("utf-8", errors="replace"))
+            lines_sub_34 = plain_sub_34.splitlines()
+            self.assertEqual(len(lines_sub_34), 3)
+            self.assertEqual({len(ln) for ln in lines_sub_34}, {31})
+            self.assertNotIn("╌", plain_sub_34)
+            self.assertIn("Ctx 43%", lines_sub_34[0])
+            self.assertIn("Gem 92·8%", lines_sub_34[0])
+            self.assertIn("138t/s", lines_sub_34[1])
+            self.assertIn("Cl 100·100", lines_sub_34[1])
+            self.assertIn("C99%", lines_sub_34[2])
+            self.assertIn("Burn ", lines_sub_34[2])
+
+            res_gcp_34 = subprocess.run(
+                [str(STATUSLINE_SH)],
+                input=payload_34,
+                env={**env, "AGY_ADC_AUTH": "1", "FAIZ_TERM_WIDTH": "34"},
+                capture_output=True,
+                check=True,
+            )
+            plain_gcp_34 = re.sub(r"\x1b\[[0-9;]*m", "", res_gcp_34.stdout.decode("utf-8", errors="replace"))
+            lines_gcp_34 = plain_gcp_34.splitlines()
+            self.assertEqual(len(lines_gcp_34), 3)
+            self.assertEqual({len(ln) for ln in lines_gcp_34}, {31})
+            self.assertNotIn("╌", plain_gcp_34)
+            self.assertIn("Ctx 43%", lines_gcp_34[0])
+            self.assertIn("GCP 101K·1r", lines_gcp_34[0])
+            self.assertIn("138t/s", lines_gcp_34[1])
+            self.assertIn("Σ 2.3M/18M", lines_gcp_34[1])
+            self.assertIn("C99%", lines_gcp_34[2])
+            self.assertIn("Burn ", lines_gcp_34[2])
+
 
 if __name__ == "__main__":
     unittest.main()
