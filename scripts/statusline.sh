@@ -720,6 +720,8 @@ if [ "${term_cols:-90}" -lt 190 ] 2>/dev/null || [[ "$cfg_raw" =~ $_re_maxw ]]; 
   def pair_quota_col4($items):
     if ($items | length) == 8 and ($items[3].cap_id == "gemini") and ($items[4].cap_id == "claude" or $items[4].cap_id == "gcp") then
       [$items[0], $items[1], $items[2], $items[3], $items[5], $items[6], $items[7], $items[4]]
+    elif ($items | length) == 6 and ($items[3].cap_id == "gcp") and ($items[4].cap_id == "sessions") and ($items[5].cap_id == "gcp_burn") then
+      [$items[0], $items[1], $items[2], $items[3], $items[5], $items[4]]
     else $items end;
 
   def cap_4x2_rank($id):
@@ -1179,6 +1181,8 @@ else
   def pair_quota_col4($items):
     if ($items | length) == 8 and ($items[3].cap_id == "gemini") and ($items[4].cap_id == "claude" or $items[4].cap_id == "gcp") then
       [$items[0], $items[1], $items[2], $items[3], $items[5], $items[6], $items[7], $items[4]]
+    elif ($items | length) == 6 and ($items[3].cap_id == "gcp") and ($items[4].cap_id == "sessions") and ($items[5].cap_id == "gcp_burn") then
+      [$items[0], $items[1], $items[2], $items[3], $items[5], $items[4]]
     else $items end;
 
   def pack_matrix_rows($items; $max_w; $do_wrap; $sep_w; $wide_style; $narrow_style; $expand_w):
@@ -1714,18 +1718,18 @@ JQ_MAIN='
     icon: $gcp_meta[0],
     parts: (
       if $adc_ok == false then
-        (if ($narrow_4x2 and ($split_rich | not)) then
+        (if ($narrow_4x2 and ($split_rich | not) and ($full_lbl | not)) then
           [{t: "GCP ", r: "lbl"}, {t: "!ADC", r: "acc"}]
          else
           [{t: "GCP ", r: "lbl"}, {t: "!ADC · \($gcp_procs)p", r: "acc"}]
          end)
       elif ($gcp_tpm_60 == 0 and $gcp_rpm_60 == 0) then
-        (if ($narrow_4x2 and ($split_rich | not)) then
+        (if ($narrow_4x2 and ($split_rich | not) and ($full_lbl | not)) then
           [{t: "GCP ", r: "lbl"}, {t: "Idle·\($gcp_procs)p", r: "val"}]
          else
           [{t: "GCP ", r: "lbl"}, {t: "Idle · \($gcp_procs)p", r: "val"}]
          end)
-      elif ($narrow_4x2 and ($split_rich | not)) then
+      elif ($narrow_4x2 and ($split_rich | not) and ($full_lbl | not)) then
         [{t: "GCP ", r: "lbl"}, {t: "\($gcp_tpm_txt)·\($gcp_rpm_60)r", r: (if $gcp_meta[2] then "acc" else "val" end)}]
       else
         [{t: "GCP ", r: "lbl"}, {t: "\($gcp_tpm_txt)·\($gcp_rpm_60)r · \($gcp_procs)p", r: (if $gcp_meta[2] then "acc" else "val" end)}]
@@ -1740,7 +1744,7 @@ JQ_MAIN='
     parts: (
       if $gcp_proj_mismatch then
         [{t: "!proj ", r: "acc"}, {t: $gcp_b_txt, r: "val"}]
-      elif $rich_metrics and $gcp_proj_short != "" then
+      elif ($rich_metrics or ($full_lbl and ($eff_cols >= 74))) and $gcp_proj_short != "" then
         [{t: "\($gcp_proj_short) ", r: "lbl"}, {t: $gcp_b_txt, r: "val"}]
       else
         [{t: "GCPΣ ", r: "lbl"}, {t: $gcp_b_txt, r: "val"}]

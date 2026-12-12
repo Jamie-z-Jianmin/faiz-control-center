@@ -2820,6 +2820,45 @@ esac
             self.assertNotIn("Ctx 43%", lines_96[1])
             self.assertIn("Speed 138t/s", lines_96[1])
 
+            (cache_dir / "usage_snapshot.json").write_text(
+                json.dumps(
+                    {
+                        "pty_fetched_epoch": int(now),
+                        "gcp_count": 1,
+                        "burn": {"by_channel": {"gcp": {"tokens_1h": 2300000, "tokens_24h": 17500000}}},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            cfg_file.write_text(
+                json.dumps(
+                    {
+                        "style": "outline",
+                        "modules": {"colab": False, "gce": False, "mailbox": False},
+                        "cloud": {"gcp_project": "gcp-adk-agent"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            res_gcp = subprocess.run(
+                [str(STATUSLINE_SH)],
+                input=payload,
+                env={**env, "AGY_ADC_AUTH": "1"},
+                capture_output=True,
+                check=True,
+            )
+            plain_gcp = re.sub(r"\x1b\[[0-9;]*m", "", res_gcp.stdout.decode("utf-8", errors="replace"))
+            lines_gcp = plain_gcp.splitlines()
+            self.assertEqual(len(lines_gcp), 4)
+            self.assertEqual({len(ln) for ln in lines_gcp}, {76})
+            self.assertIn("Context 43%", lines_gcp[1])
+            self.assertIn("Speed 138t/s", lines_gcp[1])
+            self.assertIn("GCP 101K·1r · 1p", lines_gcp[3])
+            self.assertIn("gcp-adk-agent 2.3M/17.5M", lines_gcp[3])
+            self.assertIn("Burn ", lines_gcp[3])
+            self.assertLess(lines_gcp[3].index("GCP "), lines_gcp[3].index("gcp-adk-agent "))
+            self.assertLess(lines_gcp[3].index("gcp-adk-agent "), lines_gcp[3].index("Burn "))
+
 
 if __name__ == "__main__":
     unittest.main()
