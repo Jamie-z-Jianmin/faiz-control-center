@@ -251,9 +251,9 @@ class TestShellScripts(unittest.TestCase):
             self.assertEqual(len(plain_60[0]), 58)
             self.assertIn("]  [", plain_60[0])
             self.assertIn("[ ◑ Gemini 57%·88%", plain_60[0])
-            self.assertIn("[ ▸ 180t/s", plain_60[1])
+            self.assertIn("[ ▸ Speed 180t/s", plain_60[1])
 
-            # 46-col narrow Rex sidebar / mobile (FAIZ_TERM_WIDTH=46): stays strictly 5-line 4x2 aligned slate-blue outline (locked 36c)
+            # 46-col narrow Rex sidebar / mobile (FAIZ_TERM_WIDTH=46): stays strictly 5-line 4x2 aligned slate-blue outline
             env_46 = {**env, "FAIZ_TERM_WIDTH": "46"}
             res_46 = subprocess.run([str(STATUSLINE_SH)], input=payload, env=env_46, capture_output=True, check=True)
             out_46 = res_46.stdout.decode("utf-8", errors="replace")
@@ -266,8 +266,8 @@ class TestShellScripts(unittest.TestCase):
             plain_46 = re.sub(r"\x1b\[[0-9;]*m", "", out_46).splitlines()
             self.assertEqual(len({len(ln) for ln in plain_46}), 1)
             self.assertLessEqual(len(plain_46[0]), 43)
-            self.assertIn("[ ◑ Gem 57·88%", plain_46[0])
-            self.assertIn("[ ◕ Cla 70·85%", plain_46[1])
+            self.assertIn("[ ◑ Gemini 57·88%", plain_46[0])
+            self.assertIn("[ ◕ Claude 70·85%", plain_46[1])
 
             # Per-capsule independent color override via capsule_colors (and CLI config command)
             cli_env = {**env, "PYTHONPATH": str(REPO_ROOT / "src")}
@@ -1054,13 +1054,13 @@ esac
             self.assertIn("Claude 100.00%·100.00%!", lines_90[3])
             self.assertTrue(lines_90[3].rstrip().endswith("Claude 100.00%·100.00%! "))
 
-            # 3. Auto narrow 46 cols (4x2): stays 5-line aligned matrix, shows Cla
+            # 3. Auto narrow 46 cols (4x2): stays 5-line aligned matrix, upgrades Claude label
             res_46 = subprocess.run([str(STATUSLINE_SH)], input=payload, env={**base_env, "FAIZ_TERM_WIDTH": "46"}, capture_output=True, check=True)
             plain_46 = re.sub(r"\x1b\[[0-9;]*m", "", res_46.stdout.decode("utf-8", errors="replace"))
             lines_46 = plain_46.splitlines()
             self.assertEqual(len(lines_46), 5)
             self.assertEqual(len({len(ln) for ln in lines_46}), 1)
-            self.assertIn("Cla ", lines_46[1])
+            self.assertIn("Claude 100·100", lines_46[1])
 
             # 4. Expanded mode (180 cols): single Claude capsule + WARN_PRO, plus capsule_colors.claude override
             cfg_file.write_text(json.dumps({"density": "expanded", "capsule_colors": {"claude": "green"}}), encoding="utf-8")
@@ -2383,7 +2383,7 @@ esac
                     self.assertIn("[ ", plain)
                     self.assertEqual(len({len(ln) for ln in lines}), 1)
 
-            # 2. Mobile input-mode zero-drift: w=39..42 across active, cold-idle, GCP, and GCE Spot worst-case all lock to exact 36c x 5 lines
+            # 2. Mobile input-mode continuous safe fill: w=39..42 across active, cold-idle, GCP, and GCE Spot worst-case fill continuous safe width w-3 x 5 lines
             scenarios = [
                 ("sub_live", u_normal, c_normal, t_live, {}),
                 ("sub_cold", u_normal, c_normal, t_cold, {}),
@@ -2405,7 +2405,7 @@ esac
                     plain = re.sub(r"\x1b\[[0-9;]*m", "", res.stdout.decode("utf-8", errors="replace"))
                     lines = plain.splitlines()
                     self.assertEqual(len(lines), 5, msg=f"{name} w={w} lines={lines}")
-                    self.assertEqual([len(ln) for ln in lines], [36, 36, 36, 36, 36], msg=f"{name} w={w} lens mismatch: {lines}")
+                    self.assertEqual([len(ln) for ln in lines], [w - 3] * 5, msg=f"{name} w={w} lens mismatch: {lines}")
 
             # 3. CoreText safety gutter invariant across w=36..55 + 58c worst-case GCE Spot stays 5-line 4x2
             for w in range(36, 56):
@@ -2438,7 +2438,7 @@ esac
             res_nogap = subprocess.run([str(STATUSLINE_SH)], input=payload, env={**base_env, "FAIZ_TRANSCRIPT_PATH": str(t_live), "FAIZ_TERM_WIDTH": "40"}, capture_output=True, check=True)
             lines_nogap = re.sub(r"\x1b\[[0-9;]*m", "", res_nogap.stdout.decode("utf-8", errors="replace")).splitlines()
             self.assertEqual(len(lines_nogap), 4)
-            self.assertEqual([len(ln) for ln in lines_nogap], [36, 36, 36, 36])
+            self.assertEqual([len(ln) for ln in lines_nogap], [37, 37, 37, 37])
 
             cfg_file.write_text(json.dumps({"style": "outline", "density": "auto"}), encoding="utf-8")
             res_ol = subprocess.run([str(STATUSLINE_SH)], input=payload, env={**base_env, "FAIZ_TRANSCRIPT_PATH": str(t_live), "FAIZ_TERM_WIDTH": "46"}, capture_output=True, check=True)
@@ -2933,6 +2933,104 @@ esac
             self.assertIn("Cch 99%", lines_gcp_34[2])
             self.assertNotIn("C99%", lines_gcp_34[2])
             self.assertIn("Burn ", lines_gcp_34[2])
+
+    def test_statusline_geometry_first_continuous_property_sweep(self) -> None:
+        import unicodedata
+
+        def disp_len(text: str) -> int:
+            return sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in text)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_home = root / "home"
+            cache_dir = fake_home / ".agents" / "cache"
+            cache_dir.mkdir(parents=True)
+            now = time.time()
+            (cache_dir / "usage_snapshot.json").write_text(
+                json.dumps(
+                    {
+                        "sub_5h_pct": 92.5,
+                        "sub_wk_pct": 8.24,
+                        "claude_5h_pct": 100.0,
+                        "claude_wk_pct": 100.0,
+                        "quota_gate": "WARN_SUB",
+                        "pty_fetched_epoch": int(now),
+                        "gcp_count": 1,
+                        "burn": {"by_channel": {"gcp": {"tokens_1h": 2300000, "tokens_24h": 17500000}}},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (cache_dir / "cloud_snapshot.json").write_text(
+                json.dumps({"colab_state": "ONLINE", "idle_remaining_seconds": 2685, "gce_running_count": 0}),
+                encoding="utf-8",
+            )
+            t_live = root / "live.jsonl"
+            t1 = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 10))
+            t2 = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 5))
+            t_live.write_text(
+                json.dumps({"step_index": 1, "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": t1, "input_tokens": 1000, "cache_read_tokens": 99000, "output_tokens": 870})
+                + "\n"
+                + json.dumps({"step_index": 2, "type": "GENERIC", "status": "DONE", "created_at": t2})
+                + "\n",
+                encoding="utf-8",
+            )
+            t_cold = root / "cold.jsonl"
+            tc1 = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 300))
+            tc2 = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 295))
+            t_cold.write_text(
+                json.dumps({"step_index": 1, "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": tc1, "input_tokens": 1000, "cache_read_tokens": 99000, "output_tokens": 870})
+                + "\n"
+                + json.dumps({"step_index": 2, "type": "GENERIC", "status": "DONE", "created_at": tc2})
+                + "\n",
+                encoding="utf-8",
+            )
+            cfg_file = fake_home / ".agents" / "statusline_config.json"
+            payload = json.dumps({"context_window": {"used_percentage": 35, "total_input_tokens": 38000000}}).encode("utf-8")
+
+            dense_widths = [30, 32, 34, 35, 36, 38, 40, 42, 44, 45, 46, 47, 48, 50, 52, 54, 58, 60, 62, 66, 70, 74, 78, 82, 86, 90, 96, 110, 120, 140, 160]
+            spot_widths = [34, 45, 60, 78, 96, 140]
+            cases = [
+                ("6-sub-en-live", {"style": "outline", "modules": {"colab": False, "gce": False, "mailbox": False}}, {}, t_live, dense_widths, True, True),
+                ("6-gcp-en-live", {"style": "outline", "modules": {"colab": False, "gce": False, "mailbox": False}, "cloud": {"gcp_project": "faiz-gpu-engine"}}, {"AGY_ADC_AUTH": "1"}, t_live, dense_widths, True, True),
+                ("8-sub-en-cold", {"style": "outline"}, {}, t_cold, spot_widths, True, False),
+                ("4-sub-en-live", {"style": "outline", "modules": {"cache": False, "speed": False, "colab": False, "gce": False, "mailbox": False}}, {}, t_live, [34, 45, 60], True, False),
+                ("5-sub-en-live", {"style": "outline", "modules": {"speed": False, "colab": False, "gce": False, "mailbox": False}}, {}, t_live, spot_widths, False, False),
+                ("6-sub-zh-live", {"language": "zh", "style": "outline", "modules": {"colab": False, "gce": False, "mailbox": False}}, {}, t_live, spot_widths, True, True),
+            ]
+            for label, cfg_obj, extra, tf, widths, require_even, no_three_row_div in cases:
+                cfg_file.write_text(json.dumps(cfg_obj), encoding="utf-8")
+                prev_rw = 0
+                for w in widths:
+                    env = {
+                        **_clean_env(),
+                        **extra,
+                        "HOME": str(fake_home),
+                        "FAIZ_STATUSLINE_NO_BG": "1",
+                        "FAIZ_STATUSLINE_CONFIG": str(cfg_file),
+                        "FAIZ_TRANSCRIPT_PATH": str(tf),
+                        "FAIZ_TERM_WIDTH": str(w),
+                        "TERM": "xterm-kitty",
+                        "COLORTERM": "truecolor",
+                    }
+                    res = subprocess.run([str(STATUSLINE_SH)], input=payload, env=env, capture_output=True, check=True)
+                    plain = re.sub(r"\x1b\[[0-9;]*m", "", res.stdout.decode("utf-8", errors="replace"))
+                    lines = plain.splitlines()
+                    lens = [disp_len(ln) for ln in lines]
+                    rw = max(lens)
+                    # 1. Zero overflow (CoreText safe gutter <= w - 3 for <= 55 cols)
+                    max_allowed = (w - 3) if w <= 55 else (w - 2)
+                    self.assertLessEqual(rw, max_allowed, msg=f"{label} w={w} overflowed ({rw}>{max_allowed}): {lines}")
+                    # 2. Full-width fill (no left-jam dead zone gap > 2)
+                    self.assertLessEqual((w - 2) - rw, 2, msg=f"{label} w={w} dead-zone gap={(w-2)-rw}: {lines}")
+                    # 3. Monotonicity across ascending widths
+                    self.assertGreaterEqual(rw, prev_rw, msg=f"{label} w={w} shrank ({rw}<{prev_rw}): {lines}")
+                    prev_rw = rw
+                    # 4. Alignment & no lopsided 1+2 divider on 3-row grids
+                    if require_even:
+                        self.assertEqual(len(set(lens)), 1, msg=f"{label} w={w} uneven rows {lens}: {lines}")
+                    if no_three_row_div and len(lines) == 3:
+                        self.assertNotIn("╌", plain, msg=f"{label} w={w} unexpected 3-row divider: {lines}")
 
 
 if __name__ == "__main__":
