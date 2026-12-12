@@ -131,9 +131,10 @@ def _run_config_cmd(args: argparse.Namespace) -> int:
         ]
     )
     if not has_cli_flags:
-        from .ui.config_app import StatuslineConfigApp
-
-        StatuslineConfigApp().run()
+        print(
+            "Textual TUI configurator was archived to archive/tui_v1 (git tag: pre-tui-archive-20261211). "
+            "Use `faiz-dash config --show` or `faiz-dash config --help`."
+        )
         return 0
 
     if args.reset:
@@ -328,10 +329,10 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
         return 0
 
-    from .ui.app import FaizControlCenterApp
-
-    app = FaizControlCenterApp(dock=args.dock, preset=args.preset)
-    app.run()
+    print(
+        "Textual TUI dashboard was archived to archive/tui_v1 (git tag: pre-tui-archive-20261211). "
+        "Use `faiz-dash inspect` or `faiz-dash --once-json`."
+    )
     return 0
 
 

@@ -108,6 +108,15 @@ class TestUsageProbe(unittest.TestCase):
         gem = {b["group_name"]: b for b in parsed["buckets"]}["GEMINI MODELS"]
         self.assertEqual(gem["weekly_refresh"], "Refreshes in 24h 0m")
 
+    def test_parse_usage_json_full_bucket_omits_reset_time(self) -> None:
+        now_ep = datetime(2026, 12, 8, 8, 0, 0, tzinfo=timezone.utc).timestamp()
+        payload = json.loads(SAMPLE_USAGE_JSON)
+        del payload["command"]["data"]["groups"][1]["buckets"][1]["reset_time"]
+        parsed = parse_usage_json(json.dumps(payload), now_epoch=now_ep)
+        cla = {b["group_name"]: b for b in parsed["buckets"]}["CLAUDE AND GPT MODELS"]
+        self.assertEqual(cla["five_hour_pct"], 100.0)
+        self.assertEqual(cla["five_hour_refresh"], "Quota available")
+
     def test_schema_drift_falls_back_to_stale_cache_and_handles_cold_start(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

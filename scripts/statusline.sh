@@ -381,6 +381,9 @@ if [ -n "$t_path" ] && [ -s "$t_path" ] && [ "${FAIZ_STATUSLINE_NO_BG:-0}" != "1
     ) </dev/null >/dev/null 2>&1 &
 fi
 
+cfg_raw=""
+[ -s "$CONFIG_FILE" ] && cfg_raw=$(< "$CONFIG_FILE")
+
 # Debounced non-blocking background refresh (never blocks jq rendering)
 if [ "${FAIZ_STATUSLINE_NO_BG:-0}" != "1" ] && [ -x "$DASH_BIN" ]; then
     p_last=$([ "$p_mt" -gt 0 ] && echo $((now_ts - p_mt)) || echo 999999)
@@ -436,6 +439,13 @@ if [ "${FAIZ_STATUSLINE_NO_BG:-0}" != "1" ] && [ -x "$DASH_BIN" ]; then
         cloud_cooldown=30
     fi
     [ "$c_age" -gt "$cloud_cooldown" ] && [ "$c_last" -gt "$cloud_cooldown" ] && need_cloud=1
+    if [ "$need_cloud" -eq 1 ] && [ "${FAIZ_ENABLE_CLOUD:-0}" != "1" ] && [ -n "$cfg_raw" ]; then
+        if [[ "$cfg_raw" =~ \"colab\"[[:space:]]*:[[:space:]]*false ]] \
+            && [[ "$cfg_raw" =~ \"gce\"[[:space:]]*:[[:space:]]*false ]] \
+            && [[ "$cfg_raw" =~ \"mailbox\"[[:space:]]*:[[:space:]]*false ]]; then
+            need_cloud=0
+        fi
+    fi
     _has_gcp_adc=0
     if [ "${AGY_ADC_AUTH:-0}" = "1" ] \
         || [ -s "${GOOGLE_APPLICATION_CREDENTIALS:-$HOME/.config/gcloud/application_default_credentials.json}" ]; then
@@ -566,9 +576,7 @@ if [ -n "$SPEED_CACHE" ] && [ -s "$SPEED_CACHE" ]; then
 else
     jq_args+=(--arg spd_raw "")
 fi
-cfg_raw=""
 if [ -s "$CONFIG_FILE" ]; then
-    cfg_raw=$(< "$CONFIG_FILE")
     jq_args+=(--rawfile cfg_raw "$CONFIG_FILE")
 else
     jq_args+=(--arg cfg_raw "")
@@ -1121,14 +1129,15 @@ if [ "${term_cols:-90}" -lt 190 ] 2>/dev/null || [[ "$cfg_raw" =~ $_re_maxw ]]; 
       ((($items | length) + 1) / 2 | floor) as $cols2 |
       pair_quota_col4($items) as $m2_items |
       (if $wide_style == "minimal" then 3 else $sep_w end) as $sep2 |
+      (if $expand_w or ($cols2 <= 3) then true else false end) as $expand2 |
       (
         if ($cols2 <= 3) or ($max_w >= 80) then
-          (pack_grid($m2_items; $cols2; $max_w; $sep2; $wide_style; $expand_w) //
+          (pack_grid($m2_items; $cols2; $max_w; $sep2; $wide_style; $expand2) //
            (if ($max_w >= 86) and ($wide_style != "minimal") then
-             (pack_grid(compact_2x4_items($m2_items; 1); $cols2; $max_w; $sep2; $wide_style; $expand_w) //
-              pack_grid(compact_2x4_items($m2_items; 2); $cols2; $max_w; $sep2; $wide_style; $expand_w) //
-              pack_grid(compact_2x4_items($m2_items; 3); $cols2; $max_w; $sep2; $wide_style; $expand_w) //
-              pack_grid(compact_2x4_items($m2_items; 4); $cols2; $max_w; $sep2; $wide_style; $expand_w))
+             (pack_grid(compact_2x4_items($m2_items; 1); $cols2; $max_w; $sep2; $wide_style; $expand2) //
+              pack_grid(compact_2x4_items($m2_items; 2); $cols2; $max_w; $sep2; $wide_style; $expand2) //
+              pack_grid(compact_2x4_items($m2_items; 3); $cols2; $max_w; $sep2; $wide_style; $expand2) //
+              pack_grid(compact_2x4_items($m2_items; 4); $cols2; $max_w; $sep2; $wide_style; $expand2))
             else null end))
         else null end
       ) as $g2 |
@@ -1179,7 +1188,8 @@ else
       ((($items | length) + 1) / 2 | floor) as $cols2 |
       pair_quota_col4($items) as $m2_items |
       (if $wide_style == "minimal" then 3 else $sep_w end) as $sep2 |
-      pack_grid($m2_items; $cols2; $max_w; $sep2; $wide_style; $expand_w) as $g2 |
+      (if $expand_w or ($cols2 <= 3) then true else false end) as $expand2 |
+      pack_grid($m2_items; $cols2; $max_w; $sep2; $wide_style; $expand2) as $g2 |
       if $g2 != null then
         {mode: "2x4", rows: $g2}
       else
@@ -1695,7 +1705,7 @@ JQ_COMPACT='
 '
 
 JQ_MAIN='
-  def main_items($split_rich):
+  def main_items($split_rich; $full_lbl):
   ($wide_rich or $split_rich) as $rich_metrics |
   ($use_adaptive_2row and ($eff_cols <= 95) and ($split_rich | not)) as $short_pct |
   ($eff_cols < 66 or ($eff_cols < 86 and ($split_rich | not))) as $tight_quota |
@@ -1745,9 +1755,9 @@ JQ_MAIN='
       (($ctx | round)) as $cp |
       (if $cp >= 90 then "alert" elif $cp >= 75 then "warn" else "ctx" end) as $ctx_slot |
       (if ($ind == "bar") or $rich_metrics then
-        [{t: (if $rich_metrics then $L.context else $L.ctx end), r: "lbl"}, {t: "\($cp)% ", r: "val"}, {t: bar6($cp), r: "acc"}]
+        [{t: (if ($rich_metrics or $full_lbl) then $L.context else $L.ctx end), r: "lbl"}, {t: "\($cp)% ", r: "val"}, {t: bar6($cp), r: "acc"}]
        else
-        [{t: $L.ctx, r: "lbl"}, {t: "\($cp)%", r: "val"}]
+        [{t: (if $full_lbl then $L.context else $L.ctx end), r: "lbl"}, {t: "\($cp)%", r: "val"}]
        end) as $c_parts |
       . + [{cap_id: "context", icon: (if $ind == "ring" then ring($cp) else "" end), parts: $c_parts, slot: $ctx_slot, tint: ($cp >= 75)}]
     else
@@ -1796,7 +1806,7 @@ JQ_MAIN='
       icon: "▸",
       parts: (if $rich_metrics then
                 [{t: $L.speed, r: "lbl"}, {t: "\($live_tps) tok/s", r: "val"}]
-              elif ($narrow_4x2 and ($split_rich | not)) then
+              elif ($narrow_4x2 and ($split_rich | not) and ($full_lbl | not)) then
                 [{t: "\($live_tps)t/s", r: "val"}]
               elif $use_adaptive_2row then
                 [{t: $L.speed, r: "lbl"}, {t: "\($live_tps)t/s", r: "val"}]
@@ -1810,7 +1820,7 @@ JQ_MAIN='
     . + [{
       cap_id: "speed",
       icon: "▸",
-      parts: (if ($narrow_4x2 and ($split_rich | not)) then [{t: "--", r: "lbl"}] else [{t: $L.speed, r: "lbl"}, {t: "--", r: "lbl"}] end),
+      parts: (if ($narrow_4x2 and ($split_rich | not) and ($full_lbl | not)) then [{t: "--", r: "lbl"}] else [{t: $L.speed, r: "lbl"}, {t: "--", r: "lbl"}] end),
       slot: "muted",
       tint: false
     }]
@@ -2078,16 +2088,31 @@ JQ_MAIN='
     ) as $ft |
     . + [{cap_id: "freshness", icon: "", parts: [{t: $ft, r: "lbl"}], slot: "muted", tint: false}]
   else . end;
-  if ($use_adaptive_2row and ($eff_cols >= 66) and ($eff_cols < 86)) then
-    (main_items(false)) as $std_items |
-    (pack_matrix_rows($std_items; $eff_cols; $auto_wrap; $base_sep_w; $wide_matrix_style; $narrow_matrix_style; false)) as $probe |
-    if $probe.mode == "4x2" then
-      (main_items(true)) as $rich_4x2 |
-      (pack_matrix_rows($rich_4x2; $eff_cols; $auto_wrap; $base_sep_w; $wide_matrix_style; $narrow_matrix_style; false)) as $probe_rich |
-      if $probe_rich.mode == "4x2" then $rich_4x2 else $std_items end
-    else $std_items end
+  if ($use_adaptive_2row and ($wide_rich | not)) then
+    (main_items(false; false)) as $std_items |
+    if (($std_items | length) >= 5) and (($std_items | length) <= 6) then
+      (pack_matrix_rows($std_items; $eff_cols; $auto_wrap; $base_sep_w; $wide_matrix_style; $narrow_matrix_style; false)) as $probe |
+      if $probe.mode == "2x4" then
+        (main_items(false; true)) as $full_2x3 |
+        (pack_matrix_rows($full_2x3; $eff_cols; $auto_wrap; $base_sep_w; $wide_matrix_style; $narrow_matrix_style; false)) as $probe_full |
+        if $probe_full.mode == "2x4" then $full_2x3 else $std_items end
+      elif ($eff_cols >= 66) and ($eff_cols < 86) and ($probe.mode == "4x2") then
+        (main_items(true; false)) as $rich_4x2 |
+        (pack_matrix_rows($rich_4x2; $eff_cols; $auto_wrap; $base_sep_w; $wide_matrix_style; $narrow_matrix_style; false)) as $probe_rich |
+        if $probe_rich.mode == "4x2" then $rich_4x2 else $std_items end
+      else $std_items end
+    elif ($eff_cols >= 66) and ($eff_cols < 86) then
+      (pack_matrix_rows($std_items; $eff_cols; $auto_wrap; $base_sep_w; $wide_matrix_style; $narrow_matrix_style; false)) as $probe |
+      if $probe.mode == "4x2" then
+        (main_items(true; false)) as $rich_4x2 |
+        (pack_matrix_rows($rich_4x2; $eff_cols; $auto_wrap; $base_sep_w; $wide_matrix_style; $narrow_matrix_style; false)) as $probe_rich |
+        if $probe_rich.mode == "4x2" then $rich_4x2 else $std_items end
+      else $std_items end
+    else
+      $std_items
+    end
   else
-    main_items(false)
+    main_items(false; false)
   end
 '
 

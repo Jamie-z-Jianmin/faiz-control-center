@@ -116,9 +116,15 @@ def parse_usage_json(raw_json: str, *, now_epoch: Optional[float] = None) -> dic
             if isinstance(frac, bool) or not isinstance(frac, (int, float)) or frac < 0.0 or frac > 1.0:
                 raise ValueError(f"Invalid remaining_fraction: {frac!r}")
             reset_raw = item.get("reset_time")
-            reset_ep = _parse_rfc3339_utc(reset_raw if isinstance(reset_raw, str) else "")
-            if reset_ep is None:
-                raise ValueError(f"Invalid reset_time: {reset_raw!r}")
+            if reset_raw is None or (isinstance(reset_raw, str) and not reset_raw.strip()):
+                if float(frac) >= 1.0:
+                    reset_ep = None
+                else:
+                    raise ValueError(f"Invalid reset_time: {reset_raw!r}")
+            else:
+                reset_ep = _parse_rfc3339_utc(reset_raw if isinstance(reset_raw, str) else "")
+                if reset_ep is None:
+                    raise ValueError(f"Invalid reset_time: {reset_raw!r}")
 
             pct = round(float(frac) * 100.0, 2)
             refresh_str = _format_refresh_from_reset(reset_ep, now_ts, float(frac))
@@ -570,9 +576,12 @@ def collect_transcript_burn(
         pruned = [r for r in records if float(r.get("ts", 0)) >= cutoff_24h]
         if len(pruned) != len(records):
             changed = True
-        entry["records"] = pruned[-2000:]
+        entry["records"] = pruned[-1000:]
 
     if changed:
+        for ent in offsets_state.values():
+            if isinstance(ent, dict) and float(ent.get("mtime", 0.0)) < cutoff_24h:
+                ent["records"] = []
         if len(offsets_state) > 100:
             sorted_keys = sorted(
                 offsets_state.keys(),
@@ -580,7 +589,7 @@ def collect_transcript_burn(
                 reverse=True,
             )[:100]
             offsets_state = {k: offsets_state[k] for k in sorted_keys}
-        atomic_write_json(offsets_file, offsets_state)
+        atomic_write_json(offsets_file, offsets_state, max_bytes=1_048_576)
 
     tokens_1h = 0
     tokens_24h = 0

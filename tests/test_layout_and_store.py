@@ -33,7 +33,6 @@ from faiz_dash.store import (
     parse_refresh_seconds,
     summarize_probe_error,
 )
-from faiz_dash.ui.layout import LayoutManager
 
 
 class TestLayoutAndStore(unittest.IsolatedAsyncioTestCase):
@@ -105,28 +104,6 @@ class TestLayoutAndStore(unittest.IsolatedAsyncioTestCase):
             cloud_json = json.loads(cloud_raw)
             self.assertEqual(cloud_json["colab_state"], "ONLINE")
             self.assertEqual(cloud_json["mailbox_tasks_count"], 1)
-
-    def test_layout_manager_operations_and_persistence(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            layout_file = Path(tmp) / "tui_layout.json"
-            lm = LayoutManager(layout_path=layout_file)
-            self.assertEqual(lm.effective_preset(140), 1)
-            self.assertEqual(lm.effective_preset(46), 2)
-
-            lm.set_preset(2)
-            lm.toggle_zoom("colab")
-            lm.adjust_fr("quota", 0.3)
-            lm.toggle_visible("mailbox")
-            lm.swap_with_next("quota")
-
-            lm2 = LayoutManager(layout_path=layout_file)
-            lm2.load()
-            self.assertEqual(lm2.preset, 2)
-            self.assertEqual(lm2.zoomed_panel, "colab")
-            self.assertAlmostEqual(lm2.panels["quota"].fr, 1.3)
-            self.assertFalse(lm2.panels["mailbox"].visible)
-            ordered = [c.panel_id for c in lm2.ordered_panels(visible_only=True)]
-            self.assertEqual(ordered, ["colab", "quota"])
 
     async def test_store_preserves_seed_mailbox_when_publishing_cloud_only(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

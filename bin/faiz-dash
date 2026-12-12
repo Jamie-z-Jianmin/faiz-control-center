@@ -29,16 +29,6 @@ _pick_python() {
             return 0
         fi
     done
-    if command -v python3 >/dev/null 2>&1 && python3 -c "import textual" >/dev/null 2>&1; then
-        command -v python3
-        return 0
-    fi
-    for cand in "$HOME"/.venvs/*/bin/python; do
-        if [ -x "$cand" ] && "$cand" -c "import textual" >/dev/null 2>&1; then
-            echo "$cand"
-            return 0
-        fi
-    done
     command -v python3
 }
 
@@ -147,31 +137,13 @@ case "${1:-}" in
         ;;
     on)
         rm -f "$DISABLED_FLAG"
-        rex_blk="${REX_BLOCK_ID:-${REX_BLOCK:-}}"
-        jq_bin=$(_resolve_jq)
-        if [ -n "$rex_blk" ] && command -v rex >/dev/null 2>&1 && [ -n "$jq_bin" ]; then
-            cur_win=$(_current_rex_window "$jq_bin")
-            has_dash=0
-            if [ -n "$cur_win" ]; then
-                has_dash=$(_count_window_blocks_by_label "$jq_bin" "$cur_win" "faiz-dash")
-            fi
-            if [ "${has_dash:-0}" -eq 0 ]; then
-                dock_ratio=$(_read_control_ratio "dock_ratio" "22" "12" "40")
-                rex split -b "$rex_blk" --split=below --ratio "$dock_ratio" --focus=false --label "faiz-dash" --shell=none -- "$DASH_BIN" --dock >/dev/null 2>&1 &
-            fi
-        fi
         echo "faiz-dash: enabled (auto-launch on)"
         exit 0
         ;;
-    side)
-        side_ratio=$(_read_control_ratio "side_ratio" "28" "18" "45")
-        _toggle_rex_pane "faiz-dash-side" "right" "$side_ratio" "2"
-        exit $?
-        ;;
-    dock)
-        dock_ratio=$(_read_control_ratio "dock_ratio" "22" "12" "40")
-        _toggle_rex_pane "faiz-dash" "below" "$dock_ratio" "1"
-        exit $?
+    side|dock)
+        _close_window_dash_blocks
+        echo "faiz-dash: Textual TUI ($1) was archived to archive/tui_v1 (tag: pre-tui-archive-20261211); use 'faiz-dash inspect' (or 'faiz-dash inspect --live')."
+        exit 0
         ;;
     status)
         if [ -f "$DISABLED_FLAG" ]; then

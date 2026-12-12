@@ -657,24 +657,27 @@ esac
             )
             fake_rex.chmod(0o755)
 
-            # 1. Non-Rex fallback prints guidance and skips rex
+            # 1. Non-Rex `side` / `dock` prints archive guidance and does not invoke rex split
             non_rex_env = {**_clean_env(), "HOME": str(fake_home), "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}"}
             non_rex_env.pop("REX_BLOCK_ID", None)
             non_rex_env.pop("REX_BLOCK", None)
             res_nr = subprocess.run([str(FAIZ_DASH_SH), "side"], env=non_rex_env, capture_output=True, text=True, check=True)
-            self.assertIn("not inside a Rex pane", res_nr.stdout)
-            self.assertFalse(rex_log.exists())
+            self.assertIn("archived to archive/tui_v1", res_nr.stdout)
+            self.assertIn("faiz-dash inspect", res_nr.stdout)
 
-            # 2. First `faiz-dash side` inside Rex opens right sidebar with preset 2
+            # 2. Inside Rex with no lingering blocks: `side` and `dock` report archive notice without `rex split`
             rex_env = {**non_rex_env, "REX_BLOCK_ID": "block:123"}
-            res_open = subprocess.run([str(FAIZ_DASH_SH), "side"], env=rex_env, capture_output=True, text=True, check=True)
-            self.assertIn("opened faiz-dash-side pane", res_open.stdout)
-            open_calls = rex_log.read_text(encoding="utf-8")
-            self.assertIn("split -b block:123 --split=right --ratio 28 --focus=false --label faiz-dash-side --shell=none", open_calls)
-            self.assertIn("--preset 2", open_calls)
+            rex_log.unlink(missing_ok=True)
+            res_side = subprocess.run([str(FAIZ_DASH_SH), "side"], env=rex_env, capture_output=True, text=True, check=True)
+            self.assertIn("archived to archive/tui_v1", res_side.stdout)
+            self.assertIn("faiz-dash inspect", res_side.stdout)
+            res_dock = subprocess.run([str(FAIZ_DASH_SH), "dock"], env=rex_env, capture_output=True, text=True, check=True)
+            self.assertIn("archived to archive/tui_v1", res_dock.stdout)
+            self.assertIn("faiz-dash inspect", res_dock.stdout)
+            self.assertNotIn("split ", rex_log.read_text(encoding="utf-8") if rex_log.exists() else "")
 
-            # 3. Second `faiz-dash side` when faiz-dash-side exists closes it
-            rex_log.unlink()
+            # 3. If a lingering faiz-dash-side block exists, `side` and `off` still close it cleanly
+            rex_log.unlink(missing_ok=True)
             fake_rex.write_text(
                 f"""#!/usr/bin/env bash
 echo "$@" >> {str(rex_log)!r}
@@ -691,40 +694,15 @@ esac
             )
             fake_rex.chmod(0o755)
             res_close = subprocess.run([str(FAIZ_DASH_SH), "side"], env=rex_env, capture_output=True, text=True, check=True)
-            self.assertIn("closed faiz-dash-side pane", res_close.stdout)
+            self.assertIn("archived to archive/tui_v1", res_close.stdout)
             self.assertIn("block close b-side-1", rex_log.read_text(encoding="utf-8"))
 
-            # 4. `faiz-dash off` closes existing pane and creates dash_disabled
+            # 4. `faiz-dash off` closes lingering pane and creates dash_disabled
             rex_log.unlink()
             res_off = subprocess.run([str(FAIZ_DASH_SH), "off"], env=rex_env, capture_output=True, text=True, check=True)
             self.assertIn("auto-launch off", res_off.stdout)
             self.assertTrue((fake_home / ".agents" / "cache" / "dash_disabled").exists())
             self.assertIn("block close b-side-1", rex_log.read_text(encoding="utf-8"))
-
-            # 5. Custom `control_center.side_ratio` in statusline_config.json overrides default 28
-            rex_log.unlink()
-            fake_rex.write_text(
-                f"""#!/usr/bin/env bash
-echo "$@" >> {str(rex_log)!r}
-case "$1" in
-  whoami) echo '{{"window_id":"win-1"}}' ;;
-  block)
-    if [ "${{2:-}}" = "list" ]; then
-      echo '{{"blocks":[]}}'
-    fi
-    ;;
-esac
-""",
-                encoding="utf-8",
-            )
-            fake_rex.chmod(0o755)
-            (fake_home / ".agents" / "statusline_config.json").write_text(
-                json.dumps({"control_center": {"side_ratio": 32, "dock_ratio": 26}}),
-                encoding="utf-8",
-            )
-            res_custom = subprocess.run([str(FAIZ_DASH_SH), "side"], env=rex_env, capture_output=True, text=True, check=True)
-            self.assertIn("opened faiz-dash-side pane (right, 32%)", res_custom.stdout)
-            self.assertIn("--split=right --ratio 32", rex_log.read_text(encoding="utf-8"))
 
     def test_statusline_active_transcript_triggers_fast_45s_quota_only_refresh(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1182,7 +1160,7 @@ esac
             lines_a = plain_a.splitlines()
             self.assertEqual(len(lines_a), 4)
             self.assertEqual({len(ln) for ln in lines_a}, {88})
-            self.assertIn("Ctx 0%", plain_a)
+            self.assertIn("Context 0%", plain_a)
             self.assertIn("Cache --", plain_a)
             self.assertIn("Speed --", plain_a)
             self.assertIn("Gemini 35.92%·82.37%", lines_a[3])
@@ -1207,7 +1185,7 @@ esac
             lines_b90 = plain_b90.splitlines()
             self.assertEqual(len(lines_b90), 4)
             self.assertEqual({len(ln) for ln in lines_b90}, {88})
-            self.assertIn("Ctx 0%", plain_b90)
+            self.assertIn("Context 0%", plain_b90)
             self.assertIn("Cache --", plain_b90)
             self.assertIn("Speed --", plain_b90)
             self.assertIn("Burn 0", plain_b90)
@@ -2759,6 +2737,88 @@ esac
             self.assertIn("Gem 94/22%", plain_75_cmp)
             self.assertIn("\x1b[48;2;", out_75_cmp)
             self.assertNotIn("[ ", plain_75_cmp)
+
+    def test_statusline_2x3_expands_full_width_and_skips_cloud_when_disabled(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_home = root / "home"
+            cache_dir = fake_home / ".agents" / "cache"
+            cache_dir.mkdir(parents=True)
+            (fake_home / ".gemini" / "antigravity-cli" / "bin").mkdir(parents=True)
+            (fake_home / ".gemini" / "antigravity-cli" / "bin" / "gdrive").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            now = time.time()
+            (cache_dir / "usage_snapshot.json").write_text(
+                json.dumps(
+                    {
+                        "sub_5h_pct": 91.7,
+                        "sub_wk_pct": 8.24,
+                        "claude_5h_pct": 100.0,
+                        "claude_wk_pct": 50.0,
+                        "quota_gate": "WARN_SUB",
+                        "pty_fetched_epoch": int(now),
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (cache_dir / ".bg_pty_ts").write_text("", encoding="utf-8")
+            t_file = root / "transcript.jsonl"
+            t_s = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 10))
+            t_e = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 5))
+            t_file.write_text(
+                "\n".join(
+                    [
+                        json.dumps({"step_index": 1, "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": t_s, "input_tokens": 1000, "cache_read_tokens": 99000, "output_tokens": 690}),
+                        json.dumps({"step_index": 2, "type": "GENERIC", "status": "DONE", "created_at": t_e}),
+                    ]
+                ) + "\n",
+                encoding="utf-8",
+            )
+            cfg_file = fake_home / ".agents" / "statusline_config.json"
+            cfg_file.write_text(
+                json.dumps({"style": "outline", "modules": {"colab": False, "gce": False, "mailbox": False}}),
+                encoding="utf-8",
+            )
+            marker = root / "dash_cloud_skip.log"
+            fake_dash = root / "fake-dash"
+            fake_dash.write_text(f"#!/usr/bin/env bash\necho \"$@\" >> {str(marker)!r}\n", encoding="utf-8")
+            fake_dash.chmod(0o755)
+            env = {
+                **_clean_env(),
+                "HOME": str(fake_home),
+                "FAIZ_DASH_BIN": str(fake_dash),
+                "FAIZ_STATUSLINE_CONFIG": str(cfg_file),
+                "FAIZ_TERM_WIDTH": "78",
+                "FAIZ_TRANSCRIPT_PATH": str(t_file),
+                "TERM": "xterm-kitty",
+                "COLORTERM": "truecolor",
+            }
+            env.pop("FAIZ_STATUSLINE_NO_BG", None)
+            payload = json.dumps({"context_window": {"used_percentage": 43}}).encode("utf-8")
+            res = subprocess.run([str(STATUSLINE_SH)], input=payload, env=env, capture_output=True, check=True)
+            time.sleep(0.08)
+            self.assertFalse(marker.exists())
+            plain = re.sub(r"\x1b\[[0-9;]*m", "", res.stdout.decode("utf-8", errors="replace"))
+            lines = plain.splitlines()
+            self.assertEqual(len(lines), 4)
+            self.assertEqual({len(ln) for ln in lines}, {76})
+            self.assertIn("Context 43%", lines[1])
+            self.assertNotIn("Ctx 43%", lines[1])
+            self.assertIn("Speed 138t/s", lines[1])
+
+            res_96 = subprocess.run(
+                [str(STATUSLINE_SH)],
+                input=payload,
+                env={**env, "FAIZ_TERM_WIDTH": "96"},
+                capture_output=True,
+                check=True,
+            )
+            plain_96 = re.sub(r"\x1b\[[0-9;]*m", "", res_96.stdout.decode("utf-8", errors="replace"))
+            lines_96 = plain_96.splitlines()
+            self.assertEqual(len(lines_96), 4)
+            self.assertEqual({len(ln) for ln in lines_96}, {94})
+            self.assertIn("Context 43%", lines_96[1])
+            self.assertNotIn("Ctx 43%", lines_96[1])
+            self.assertIn("Speed 138t/s", lines_96[1])
 
 
 if __name__ == "__main__":
