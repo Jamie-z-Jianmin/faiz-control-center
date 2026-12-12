@@ -2890,10 +2890,29 @@ esac
             self.assertNotIn("╌", plain_sub_34)
             self.assertIn("Ctx 43%", lines_sub_34[0])
             self.assertIn("Gem 92·8%", lines_sub_34[0])
-            self.assertIn("138t/s", lines_sub_34[1])
+            self.assertIn("Spd 138", lines_sub_34[1])
             self.assertIn("Cl 100·100", lines_sub_34[1])
-            self.assertIn("C99%", lines_sub_34[2])
+            self.assertIn("Cch 99%", lines_sub_34[2])
+            self.assertNotIn("C99%", lines_sub_34[2])
             self.assertIn("Burn ", lines_sub_34[2])
+
+            res_sub_35 = subprocess.run(
+                [str(STATUSLINE_SH)],
+                input=payload_34,
+                env={**env, "FAIZ_TERM_WIDTH": "35"},
+                capture_output=True,
+                check=True,
+            )
+            plain_sub_35 = re.sub(r"\x1b\[[0-9;]*m", "", res_sub_35.stdout.decode("utf-8", errors="replace"))
+            lines_sub_35 = plain_sub_35.splitlines()
+            self.assertEqual(len(lines_sub_35), 3)
+            self.assertEqual({len(ln) for ln in lines_sub_35}, {32})
+            self.assertIn("Ctx 43%", lines_sub_35[0])
+            self.assertIn("Gem 92·8%", lines_sub_35[0])
+            self.assertIn("Sp 138t/s", lines_sub_35[1])
+            self.assertIn("Cl 100·100", lines_sub_35[1])
+            self.assertIn("Cache 99%", lines_sub_35[2])
+            self.assertIn("Burn ", lines_sub_35[2])
 
             res_gcp_34 = subprocess.run(
                 [str(STATUSLINE_SH)],
@@ -2909,9 +2928,10 @@ esac
             self.assertNotIn("╌", plain_gcp_34)
             self.assertIn("Ctx 43%", lines_gcp_34[0])
             self.assertIn("GCP 101K·1r", lines_gcp_34[0])
-            self.assertIn("138t/s", lines_gcp_34[1])
+            self.assertIn("Spd 138", lines_gcp_34[1])
             self.assertIn("Σ 2.3M/18M", lines_gcp_34[1])
-            self.assertIn("C99%", lines_gcp_34[2])
+            self.assertIn("Cch 99%", lines_gcp_34[2])
+            self.assertNotIn("C99%", lines_gcp_34[2])
             self.assertIn("Burn ", lines_gcp_34[2])
 
 

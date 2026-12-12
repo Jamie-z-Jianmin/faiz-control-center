@@ -1140,6 +1140,69 @@ if [ "${term_cols:-90}" -lt 190 ] 2>/dev/null || [[ "$cfg_raw" =~ $_re_maxw ]]; 
       clamp_item_to_budget($items[$i]; (if ($i % 2) == 0 then $c0_b else $c1_b end); $style)
     ];
 
+  def upgrade_3x2_cell($it; $style):
+    (if $style == "minimal" then 0 elif $style == "ghost" then 2 else 4 end) as $chrome |
+    (if $it.icon != "" then 2 else 0 end) as $ipx |
+    (cap_width($it; $style)) as $box_w |
+    ($box_w - $chrome - $ipx) as $budget |
+    ($L.speed == "速率 ") as $is_zh |
+    (
+      if $it.cap_id == "context" then
+        ([ $it.parts[] | select(.r == "val") ] | .[0].t // "") as $val |
+        if ($val | test("%$")) then
+          if (("\($L.context)\($val)" | disp_len) <= $budget) then [{t: $L.context, r: "lbl"}, {t: $val, r: "val"}]
+          elif (("\($L.ctx)\($val)" | disp_len) <= $budget) then [{t: $L.ctx, r: "lbl"}, {t: $val, r: "val"}]
+          else $it.parts end
+        else $it.parts end
+      elif $it.cap_id == "speed" then
+        ([ $it.parts[] | select(.r == "val") ] | .[0].t // "") as $raw_v |
+        if $raw_v != "" then
+          ($raw_v | gsub(" ?tok/s$"; "") | sub("t/s$"; "")) as $num |
+          if (("\($L.speed)\($num)t/s" | disp_len) <= $budget) then [{t: $L.speed, r: "lbl"}, {t: "\($num)t/s", r: "val"}]
+          elif ($is_zh | not) and (("Spd \($num)t/s" | disp_len) <= $budget) then [{t: "Spd ", r: "lbl"}, {t: "\($num)t/s", r: "val"}]
+          elif ($is_zh | not) and (("Sp \($num)t/s" | disp_len) <= $budget) then [{t: "Sp ", r: "lbl"}, {t: "\($num)t/s", r: "val"}]
+          elif ($is_zh | not) and (("Spd \($num)" | disp_len) <= $budget) then [{t: "Spd ", r: "lbl"}, {t: $num, r: "val"}]
+          elif $is_zh and (("速 \($num)t/s" | disp_len) <= $budget) then [{t: "速 ", r: "lbl"}, {t: "\($num)t/s", r: "val"}]
+          else $it.parts end
+        else
+          if (("\($L.speed)--" | disp_len) <= $budget) then [{t: $L.speed, r: "lbl"}, {t: "--", r: "lbl"}]
+          elif ($is_zh | not) and (("Spd --" | disp_len) <= $budget) then [{t: "Spd ", r: "lbl"}, {t: "--", r: "lbl"}]
+          else $it.parts end
+        end
+      elif $it.cap_id == "cache" then
+        ([ $it.parts[] | select(.r == "val") ] | .[0].t // "") as $val |
+        ([ $it.parts[] | select(.r == "acc") ]) as $accs |
+        ([$accs[] | .t] | join("")) as $acc_t |
+        if $val != "" then
+          if (("\($L.cache)\($val)\($acc_t)" | disp_len) <= $budget) then ([{t: $L.cache, r: "lbl"}, {t: $val, r: "val"}] + $accs)
+          elif ($is_zh | not) and (("Cch \($val)\($acc_t)" | disp_len) <= $budget) then ([{t: "Cch ", r: "lbl"}, {t: $val, r: "val"}] + $accs)
+          else $it.parts end
+        else
+          if (("\($L.cache)--" | disp_len) <= $budget) then [{t: $L.cache, r: "lbl"}, {t: "--", r: "lbl"}]
+          elif ($is_zh | not) and (("Cch --" | disp_len) <= $budget) then [{t: "Cch ", r: "lbl"}, {t: "--", r: "lbl"}]
+          else $it.parts end
+        end
+      elif $it.cap_id == "sessions" and $it.icon == "◆" then
+        ([ $it.parts[] | select(.r == "val") ] | .[0].t // "") as $val |
+        if ($val != "") and (("\($L.burn)\($val)" | disp_len) <= $budget) then
+          [{t: $L.burn, r: "lbl"}, {t: $val, r: "val"}]
+        else $it.parts end
+      elif $it.cap_id == "gemini" and (($it.parts | length) >= 2) and ($it.parts[0].r == "lbl") and (($it.parts[0].t == "G ") or ($it.parts[0].t == "Gem ")) then
+        ([$it.parts[1:][] | .t] | join("")) as $rest |
+        if (("Gemini \($rest)" | disp_len) <= $budget) then ([{t: "Gemini ", r: "lbl"}] + $it.parts[1:])
+        elif (("Gem \($rest)" | disp_len) <= $budget) then ([{t: "Gem ", r: "lbl"}] + $it.parts[1:])
+        else $it.parts end
+      elif $it.cap_id == "claude" and (($it.parts | length) >= 2) and ($it.parts[0].r == "lbl") and (($it.parts[0].t == "Cl ") or ($it.parts[0].t == "Cla ")) then
+        ([$it.parts[1:][] | .t] | join("")) as $rest |
+        if (("Claude \($rest)" | disp_len) <= $budget) then ([{t: "Claude ", r: "lbl"}] + $it.parts[1:])
+        elif (("Cla \($rest)" | disp_len) <= $budget) then ([{t: "Cla ", r: "lbl"}] + $it.parts[1:])
+        else $it.parts end
+      else $it.parts end
+    ) as $new_parts |
+    ($it + {parts: $new_parts, pad: 0}) as $cand |
+    ($box_w - cap_width($cand; $style)) as $new_pad |
+    if $new_pad >= 0 then ($cand + {pad: $new_pad}) else $it end;
+
   def pack_matrix_rows($items; $max_w; $do_wrap; $sep_w; $wide_style; $narrow_style; $expand_w):
     if ($items | length) < 5 or ($do_wrap | not) or $max_w <= 0 then
       {mode: "flow", rows: pack_rows($items; $max_w; $do_wrap; $sep_w; $wide_style)}
@@ -1187,7 +1250,14 @@ if [ "${term_cols:-90}" -lt 190 ] 2>/dev/null || [[ "$cfg_raw" =~ $_re_maxw ]]; 
            pack_grid_with_floors(clamp_4x2_items($l3; $target4; $sep4; $narrow_style); 2; $target4; $sep4; $narrow_style; true; $floor4))
          end) as $g4 |
         if $g4 != null then
-          {mode: "4x2", rows: $g4}
+          {
+            mode: "4x2",
+            rows: (
+              if ($g4 | length) == 3 then
+                [ $g4[] | [ .[] | upgrade_3x2_cell(.; $narrow_style) ] ]
+              else $g4 end
+            )
+          }
         else
           (if $max_w < 86 then $narrow_style else $wide_style end) as $fstyle |
           (if $fstyle == "minimal" then 3 elif $max_w < 86 then $sep4 else $sep2 end) as $fsep |
@@ -1203,6 +1273,69 @@ else
     elif ($items | length) == 6 and ($items[3].cap_id == "gcp") and ($items[4].cap_id == "sessions") and ($items[5].cap_id == "gcp_burn") then
       [$items[0], $items[1], $items[2], $items[3], $items[5], $items[4]]
     else $items end;
+
+  def upgrade_3x2_cell($it; $style):
+    (if $style == "minimal" then 0 elif $style == "ghost" then 2 else 4 end) as $chrome |
+    (if $it.icon != "" then 2 else 0 end) as $ipx |
+    (cap_width($it; $style)) as $box_w |
+    ($box_w - $chrome - $ipx) as $budget |
+    ($L.speed == "速率 ") as $is_zh |
+    (
+      if $it.cap_id == "context" then
+        ([ $it.parts[] | select(.r == "val") ] | .[0].t // "") as $val |
+        if ($val | test("%$")) then
+          if (("\($L.context)\($val)" | disp_len) <= $budget) then [{t: $L.context, r: "lbl"}, {t: $val, r: "val"}]
+          elif (("\($L.ctx)\($val)" | disp_len) <= $budget) then [{t: $L.ctx, r: "lbl"}, {t: $val, r: "val"}]
+          else $it.parts end
+        else $it.parts end
+      elif $it.cap_id == "speed" then
+        ([ $it.parts[] | select(.r == "val") ] | .[0].t // "") as $raw_v |
+        if $raw_v != "" then
+          ($raw_v | gsub(" ?tok/s$"; "") | sub("t/s$"; "")) as $num |
+          if (("\($L.speed)\($num)t/s" | disp_len) <= $budget) then [{t: $L.speed, r: "lbl"}, {t: "\($num)t/s", r: "val"}]
+          elif ($is_zh | not) and (("Spd \($num)t/s" | disp_len) <= $budget) then [{t: "Spd ", r: "lbl"}, {t: "\($num)t/s", r: "val"}]
+          elif ($is_zh | not) and (("Sp \($num)t/s" | disp_len) <= $budget) then [{t: "Sp ", r: "lbl"}, {t: "\($num)t/s", r: "val"}]
+          elif ($is_zh | not) and (("Spd \($num)" | disp_len) <= $budget) then [{t: "Spd ", r: "lbl"}, {t: $num, r: "val"}]
+          elif $is_zh and (("速 \($num)t/s" | disp_len) <= $budget) then [{t: "速 ", r: "lbl"}, {t: "\($num)t/s", r: "val"}]
+          else $it.parts end
+        else
+          if (("\($L.speed)--" | disp_len) <= $budget) then [{t: $L.speed, r: "lbl"}, {t: "--", r: "lbl"}]
+          elif ($is_zh | not) and (("Spd --" | disp_len) <= $budget) then [{t: "Spd ", r: "lbl"}, {t: "--", r: "lbl"}]
+          else $it.parts end
+        end
+      elif $it.cap_id == "cache" then
+        ([ $it.parts[] | select(.r == "val") ] | .[0].t // "") as $val |
+        ([ $it.parts[] | select(.r == "acc") ]) as $accs |
+        ([$accs[] | .t] | join("")) as $acc_t |
+        if $val != "" then
+          if (("\($L.cache)\($val)\($acc_t)" | disp_len) <= $budget) then ([{t: $L.cache, r: "lbl"}, {t: $val, r: "val"}] + $accs)
+          elif ($is_zh | not) and (("Cch \($val)\($acc_t)" | disp_len) <= $budget) then ([{t: "Cch ", r: "lbl"}, {t: $val, r: "val"}] + $accs)
+          else $it.parts end
+        else
+          if (("\($L.cache)--" | disp_len) <= $budget) then [{t: $L.cache, r: "lbl"}, {t: "--", r: "lbl"}]
+          elif ($is_zh | not) and (("Cch --" | disp_len) <= $budget) then [{t: "Cch ", r: "lbl"}, {t: "--", r: "lbl"}]
+          else $it.parts end
+        end
+      elif $it.cap_id == "sessions" and $it.icon == "◆" then
+        ([ $it.parts[] | select(.r == "val") ] | .[0].t // "") as $val |
+        if ($val != "") and (("\($L.burn)\($val)" | disp_len) <= $budget) then
+          [{t: $L.burn, r: "lbl"}, {t: $val, r: "val"}]
+        else $it.parts end
+      elif $it.cap_id == "gemini" and (($it.parts | length) >= 2) and ($it.parts[0].r == "lbl") and (($it.parts[0].t == "G ") or ($it.parts[0].t == "Gem ")) then
+        ([$it.parts[1:][] | .t] | join("")) as $rest |
+        if (("Gemini \($rest)" | disp_len) <= $budget) then ([{t: "Gemini ", r: "lbl"}] + $it.parts[1:])
+        elif (("Gem \($rest)" | disp_len) <= $budget) then ([{t: "Gem ", r: "lbl"}] + $it.parts[1:])
+        else $it.parts end
+      elif $it.cap_id == "claude" and (($it.parts | length) >= 2) and ($it.parts[0].r == "lbl") and (($it.parts[0].t == "Cl ") or ($it.parts[0].t == "Cla ")) then
+        ([$it.parts[1:][] | .t] | join("")) as $rest |
+        if (("Claude \($rest)" | disp_len) <= $budget) then ([{t: "Claude ", r: "lbl"}] + $it.parts[1:])
+        elif (("Cla \($rest)" | disp_len) <= $budget) then ([{t: "Cla ", r: "lbl"}] + $it.parts[1:])
+        else $it.parts end
+      else $it.parts end
+    ) as $new_parts |
+    ($it + {parts: $new_parts, pad: 0}) as $cand |
+    ($box_w - cap_width($cand; $style)) as $new_pad |
+    if $new_pad >= 0 then ($cand + {pad: $new_pad}) else $it end;
 
   def pack_matrix_rows($items; $max_w; $do_wrap; $sep_w; $wide_style; $narrow_style; $expand_w):
     if ($items | length) < 5 or ($do_wrap | not) or $max_w <= 0 then
